@@ -1313,15 +1313,6 @@ export default function CreateRequestScreen() {
         showAlert('Lỗi', 'Vui lòng nhập đầy đủ thông tin Loại nghỉ, Ngày nghỉ');
         return;
       }
-      if (leaveDurationType !== 'Nhiều ngày') {
-        if (assignedShiftsForDate.length === 0) {
-          showAlert(
-            'Không có ca làm việc',
-            `Bạn không có ca làm việc vào ngày ${formatDate(fromDate)}. Đây là ngày nghỉ (OFF), bạn không cần tạo đơn xin nghỉ phép.`
-          );
-          return;
-        }
-      }
       if (leaveDurationType === 'Nhiều ngày') {
         if (!toDate) {
           showAlert('Lỗi', 'Vui lòng chọn Ngày kết thúc');
@@ -1348,15 +1339,6 @@ export default function CreateRequestScreen() {
 
         const leaveStart = new Date(fromDate);
         leaveStart.setHours(startTime.getHours(), startTime.getMinutes(), 0, 0);
-
-        const now = new Date();
-        const diffMinutes = (leaveStart.getTime() - now.getTime()) / (1000 * 60);
-
-        if (diffMinutes < 180) {
-          showAlert('Chưa đủ điều kiện', 'Đối với hình thức nghỉ theo giờ, bạn phải tạo đơn trước thời điểm bắt đầu nghỉ ít nhất 3 tiếng.');
-          return;
-        }
-
         const leaveEnd = new Date(fromDate);
         leaveEnd.setHours(endTime.getHours(), endTime.getMinutes(), 0, 0);
         if (leaveEnd.getTime() <= leaveStart.getTime()) {
@@ -1364,44 +1346,6 @@ export default function CreateRequestScreen() {
           return;
         }
       } else {
-        // Nghỉ theo ngày: "Trong ngày", "1/2 ngày", "Nửa ngày", "Nhiều ngày"
-        let totalDays = 1;
-        if (leaveDurationType === 'Nhiều ngày' && toDate) {
-          const fromD = new Date(fromDate);
-          fromD.setHours(0, 0, 0, 0);
-          const toD = new Date(toDate);
-          toD.setHours(0, 0, 0, 0);
-          totalDays = Math.max(1, Math.round((toD.getTime() - fromD.getTime()) / (1000 * 60 * 60 * 24)) + 1);
-        }
-
-        const leaveStart = new Date(fromDate);
-        if (startTime) {
-          leaveStart.setHours(startTime.getHours(), startTime.getMinutes(), 0, 0);
-        } else {
-          leaveStart.setHours(8, 0, 0, 0);
-        }
-
-        const now = new Date();
-        const diffHours = (leaveStart.getTime() - now.getTime()) / (1000 * 60 * 60);
-
-        if (totalDays >= 2) {
-          if (diffHours < 72) {
-            showAlert(
-              'Chưa đủ điều kiện',
-              'Đối với đơn xin nghỉ từ 2 ngày trở lên, bạn phải tạo đơn trước ngày bắt đầu nghỉ ít nhất 3 ngày (72 tiếng).'
-            );
-            return;
-          }
-        } else {
-          if (diffHours < 24) {
-            showAlert(
-              'Chưa đủ điều kiện',
-              'Đối với đơn xin nghỉ 1 ngày (hoặc nửa ngày), bạn phải tạo đơn trước thời điểm bắt đầu nghỉ ít nhất 24 tiếng (1 ngày).'
-            );
-            return;
-          }
-        }
-
         if (handoverEmployee && (handoverEmployee.id === user?.id || (handoverEmployee as any).userId === user?.id)) {
           showAlert('Không hợp lệ', 'Người bàn giao công việc không thể là chính bản thân bạn. Vui lòng chọn một đồng nghiệp khác trong phòng ban.');
           return;
@@ -2747,25 +2691,6 @@ export default function CreateRequestScreen() {
                 </>
               )}
 
-              {fromDate && leaveDurationType !== 'Nhiều ngày' && assignedShiftsForDate.length === 0 && (
-                <View style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  backgroundColor: '#FEF2F2',
-                  borderWidth: 1,
-                  borderColor: '#FCA5A5',
-                  borderRadius: 8,
-                  paddingHorizontal: 12,
-                  paddingVertical: 9,
-                  marginBottom: 14,
-                  gap: 8,
-                }}>
-                  <MaterialCommunityIcons name="alert-circle-outline" size={18} color="#EF4444" />
-                  <Text style={{ flex: 1, fontSize: 12, color: '#DC2626', lineHeight: 17 }}>
-                    Ngày {formatDate(fromDate)} bạn không có ca làm việc (Ngày OFF / Chủ Nhật). Bạn không cần tạo đơn xin nghỉ phép vào ngày này.
-                  </Text>
-                </View>
-              )}
 
               {/* Người bàn giao */}
               <View style={styles.formItem}>
