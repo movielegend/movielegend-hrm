@@ -57,13 +57,7 @@ export class LeaveService {
     const startDate = this.businessTime.startOfBusinessDate(dto.startDate);
     const endDate = this.businessTime.startOfBusinessDate(dto.endDate);
     if (endDate < startDate) throw badRequest('INVALID_LEAVE_DATE_RANGE', 'Ngay ket thuc phai sau ngay bat dau');
-    const workDateObj = new Date(startDate);
-    const cutoffDate = new Date();
-    cutoffDate.setDate(cutoffDate.getDate() - 3);
-    cutoffDate.setHours(0, 0, 0, 0);
-    if (workDateObj < cutoffDate) {
-      throw badRequest('LEAVE_REQUEST_TOO_LATE', 'Khong duoc nop don xin nghi/giai trinh cho ngay da qua qua 3 ngay');
-    }
+    // Đã bỏ điều kiện quá hạn 3 ngày khi tạo đơn xin nghỉ
 
     const leaveType = await this.prisma.leaveType.findFirst({
       where: { id: dto.leaveTypeId, isActive: true },
