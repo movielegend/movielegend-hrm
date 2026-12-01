@@ -64,7 +64,7 @@ export class ReportsService {
       take: this.limit(query),
       orderBy: { createdAt: 'desc' },
     });
-    return rows.map((row) => ({
+    const mapped = rows.map((row) => ({
       id: row.id,
       userCode: row.userCode,
       fullName: row.profile?.fullName,
@@ -74,6 +74,16 @@ export class ReportsService {
       employmentStatus: row.profile?.employmentStatus,
       accountStatus: row.accountStatus,
     }));
+    mapped.sort((a, b) => {
+      const deptA = a.department || 'ZZZ_Chưa phân phòng ban';
+      const deptB = b.department || 'ZZZ_Chưa phân phòng ban';
+      const deptCmp = deptA.localeCompare(deptB, 'vi');
+      if (deptCmp !== 0) return deptCmp;
+      const codeCmp = (a.userCode || '').localeCompare(b.userCode || '', 'vi', { numeric: true });
+      if (codeCmp !== 0) return codeCmp;
+      return (a.fullName || '').localeCompare(b.fullName || '', 'vi');
+    });
+    return mapped;
   }
 
   async attendance(query: DateRangeReportQueryDto, actor: AuthenticatedUser) {
