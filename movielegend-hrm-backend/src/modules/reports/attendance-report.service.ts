@@ -79,6 +79,16 @@ export class AttendanceReportService {
       }
     });
 
+    users.sort((a, b) => {
+      const deptA = a.departmentLinks?.[0]?.department?.name || 'ZZZ_Chưa phân phòng ban';
+      const deptB = b.departmentLinks?.[0]?.department?.name || 'ZZZ_Chưa phân phòng ban';
+      const deptCmp = deptA.localeCompare(deptB, 'vi');
+      if (deptCmp !== 0) return deptCmp;
+      const codeCmp = (a.userCode || '').localeCompare(b.userCode || '', 'vi', { numeric: true });
+      if (codeCmp !== 0) return codeCmp;
+      return (a.profile?.fullName || '').localeCompare(b.profile?.fullName || '', 'vi');
+    });
+
     const userIds = users.map(u => u.id);
 
     if (userIds.length === 0) {
