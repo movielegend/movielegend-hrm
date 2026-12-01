@@ -1847,13 +1847,13 @@ export class AttendanceService {
           dayNotes = 'Quên check-out (0 công)';
         } else if (hasValidRecordCheckOut) {
           if (isLiveDepartment) {
-            // Phòng Live: đủ 5 tiếng (300 phút) mới tính đủ 1 công
-            if (dayLiveValidMinutes >= 300) {
+            // Phòng Live: đủ 4 tiếng 55 phút (295 phút) mới tính đủ 1 công
+            if (dayLiveValidMinutes >= 295) {
               actualWorkingDays += 1;
             } else {
               const h = Math.floor(dayLiveValidMinutes / 60);
               const m = dayLiveValidMinutes % 60;
-              const liveNote = `Chưa đủ 5 tiếng ca Live (${h}h${String(m).padStart(2, '0')}p / 5h00p - 0 công)`;
+              const liveNote = `Chưa đủ 4h55p ca Live (${h}h${String(m).padStart(2, '0')}p / 4h55p - 0 công)`;
               dayNotes = dayNotes ? `${dayNotes} | ${liveNote}` : liveNote;
             }
           } else {

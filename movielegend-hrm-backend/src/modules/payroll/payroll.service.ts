@@ -1553,7 +1553,7 @@ export class PayrollService {
     let earlyLeaveMinutes = 0;
 
     if (isLive) {
-      // Phòng Live: gom theo ngày, tổng thời gian các lượt hợp lệ trong ngày >= 5 tiếng (300 phút) mới tính 1 công
+      // Phòng Live: gom theo ngày, tổng thời gian các lượt hợp lệ trong ngày >= 4 tiếng 55 phút (295 phút) mới tính 1 công
       const dayStats = new Map<string, { minutes: number; hasAdjusted: boolean }>();
       for (const record of records) {
         const dayKey = record.workDate.toISOString().slice(0, 10);
@@ -1572,7 +1572,7 @@ export class PayrollService {
         dayStats.set(dayKey, cur);
       }
       for (const stat of dayStats.values()) {
-        if (stat.minutes >= 300 || stat.hasAdjusted) {
+        if (stat.minutes >= 295 || stat.hasAdjusted) {
           actualWorkingDays += 1;
         }
       }
