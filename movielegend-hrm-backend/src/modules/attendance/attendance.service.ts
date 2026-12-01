@@ -1751,9 +1751,13 @@ export class AttendanceService {
 
     // Map records by day string YYYY-MM-DD
     const recordMap = new Map<string, typeof records[0]>();
+    const recordsByDayMap = new Map<string, typeof records>();
     for (const r of records) {
       const dStr = r.workDate.toISOString().slice(0, 10);
       recordMap.set(dStr, r);
+      const list = recordsByDayMap.get(dStr) || [];
+      list.push(r);
+      recordsByDayMap.set(dStr, list);
       if (r.lateMinutes) totalLateMinutes += r.lateMinutes;
     }
 
@@ -1767,6 +1771,23 @@ export class AttendanceService {
       const isPastDay = dStr < todayVnStr;
 
       const record = recordMap.get(dStr);
+      const dayRecordsList = recordsByDayMap.get(dStr) || [];
+      let dayLiveValidMinutes = 0;
+      if (isLiveDepartment && dayRecordsList.length > 0) {
+        for (const r of dayRecordsList) {
+          if (
+            r.checkOutAt &&
+            r.status !== AttendanceStatus.MISSING &&
+            !r.notes?.toLowerCase().includes('đóng ca') &&
+            !r.notes?.toLowerCase().includes('quên check-out')
+          ) {
+            const diffMins = Math.floor((r.checkOutAt.getTime() - r.checkInAt.getTime()) / 60000);
+            if (diffMins > 0 && diffMins <= 16 * 60) {
+              dayLiveValidMinutes += diffMins;
+            }
+          }
+        }
+      }
       let dayOtHours = 0;
       const dayLiveOts = liveOtReports.filter((lot) => lot.otDate.toISOString().slice(0, 10) === dStr);
       for (const lot of dayLiveOts) {
@@ -1825,7 +1846,19 @@ export class AttendanceService {
           dayStatus = 'MISSING_CHECKOUT';
           dayNotes = 'Quên check-out (0 công)';
         } else if (hasValidRecordCheckOut) {
-          actualWorkingDays += 1;
+          if (isLiveDepartment) {
+            // Phòng Live: đủ 5 tiếng (300 phút) mới tính đủ 1 công
+            if (dayLiveValidMinutes >= 300) {
+              actualWorkingDays += 1;
+            } else {
+              const h = Math.floor(dayLiveValidMinutes / 60);
+              const m = dayLiveValidMinutes % 60;
+              const liveNote = `Chưa đủ 5 tiếng ca Live (${h}h${String(m).padStart(2, '0')}p / 5h00p - 0 công)`;
+              dayNotes = dayNotes ? `${dayNotes} | ${liveNote}` : liveNote;
+            }
+          } else {
+            actualWorkingDays += 1;
+          }
           dayStatus = record.status === AttendanceStatus.MISSING ? 'CHECKED_OUT' : record.status;
         } else {
           // Hôm nay, ca đang diễn ra
@@ -1897,7 +1930,9 @@ export class AttendanceService {
       }
 
       let dayWorkedMins = 0;
-      if (checkOutIso && checkInIso && dayStatus !== 'MISSING_CHECKOUT') {
+      if (isLiveDepartment && dayLiveValidMinutes > 0 && dayStatus !== 'MISSING_CHECKOUT' && !businessTrip) {
+        dayWorkedMins = dayLiveValidMinutes;
+      } else if (checkOutIso && checkInIso && dayStatus !== 'MISSING_CHECKOUT') {
         const diff = Math.floor((new Date(checkOutIso).getTime() - new Date(checkInIso).getTime()) / 60000);
         if (diff > 0 && diff <= 16 * 60) {
           dayWorkedMins = diff;

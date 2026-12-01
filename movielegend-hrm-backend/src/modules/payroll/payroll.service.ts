@@ -1552,34 +1552,55 @@ export class PayrollService {
     let lateMinutes = 0;
     let earlyLeaveMinutes = 0;
 
-    for (const record of records) {
-      if (isLive) {
-        // Phòng Live: có check-in là 1 công (hỗ trợ live qua đêm)
-        actualWorkingDays += 1;
-      } else {
+    if (isLive) {
+      // Phòng Live: gom theo ngày, tổng thời gian các lượt hợp lệ trong ngày >= 5 tiếng (300 phút) mới tính 1 công
+      const dayStats = new Map<string, { minutes: number; hasAdjusted: boolean }>();
+      for (const record of records) {
+        const dayKey = record.workDate.toISOString().slice(0, 10);
+        const cur = dayStats.get(dayKey) || { minutes: 0, hasAdjusted: false };
+        if (record.status === 'ADJUSTED') cur.hasAdjusted = true;
+        if (record.checkOutAt && record.status !== 'MISSING') {
+          const diff = Math.floor((record.checkOutAt.getTime() - record.checkInAt.getTime()) / 60_000);
+          if (diff > 0 && diff <= 16 * 60) {
+            cur.minutes += diff;
+            regularWorkedMinutes += diff;
+          }
+        }
+        if (record.lateMinutes) {
+          lateMinutes += record.lateMinutes;
+        }
+        dayStats.set(dayKey, cur);
+      }
+      for (const stat of dayStats.values()) {
+        if (stat.minutes >= 300 || stat.hasAdjusted) {
+          actualWorkingDays += 1;
+        }
+      }
+    } else {
+      for (const record of records) {
         // Phòng tiêu chuẩn: chỉ tính công nếu đã checkout hoặc được duyệt điều chỉnh (ADJUSTED)
         if (record.checkOutAt || record.status === 'ADJUSTED') {
           actualWorkingDays += 1;
         }
-      }
 
-      if (record.checkOutAt) {
-        regularWorkedMinutes += Math.max(0, Math.floor((record.checkOutAt.getTime() - record.checkInAt.getTime()) / 60_000));
-      }
-      const shift = record.shiftAssignment?.shift;
-      if (shift) {
-        const [startHour, startMinute] = shift.startTime.split(':').map(Number);
-        const shiftStart = new Date(record.workDate);
-        shiftStart.setHours(startHour, startMinute, 0, 0);
-        lateMinutes += Math.max(0, Math.floor((record.checkInAt.getTime() - shiftStart.getTime()) / 60_000));
         if (record.checkOutAt) {
-          const [endHour, endMinute] = shift.endTime.split(':').map(Number);
-          const shiftEnd = new Date(record.workDate);
-          shiftEnd.setHours(endHour, endMinute, 0, 0);
-          earlyLeaveMinutes += Math.max(0, Math.floor((shiftEnd.getTime() - record.checkOutAt.getTime()) / 60_000));
+          regularWorkedMinutes += Math.max(0, Math.floor((record.checkOutAt.getTime() - record.checkInAt.getTime()) / 60_000));
         }
-      } else if (record.lateMinutes) {
-        lateMinutes += record.lateMinutes;
+        const shift = record.shiftAssignment?.shift;
+        if (shift) {
+          const [startHour, startMinute] = shift.startTime.split(':').map(Number);
+          const shiftStart = new Date(record.workDate);
+          shiftStart.setHours(startHour, startMinute, 0, 0);
+          lateMinutes += Math.max(0, Math.floor((record.checkInAt.getTime() - shiftStart.getTime()) / 60_000));
+          if (record.checkOutAt) {
+            const [endHour, endMinute] = shift.endTime.split(':').map(Number);
+            const shiftEnd = new Date(record.workDate);
+            shiftEnd.setHours(endHour, endMinute, 0, 0);
+            earlyLeaveMinutes += Math.max(0, Math.floor((shiftEnd.getTime() - record.checkOutAt.getTime()) / 60_000));
+          }
+        } else if (record.lateMinutes) {
+          lateMinutes += record.lateMinutes;
+        }
       }
     }
     return { actualWorkingDays, regularWorkedMinutes, lateMinutes, earlyLeaveMinutes };

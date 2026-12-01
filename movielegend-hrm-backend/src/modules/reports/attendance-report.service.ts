@@ -507,7 +507,8 @@ export class AttendanceReportService {
                 const diff = moment(r.checkOutAt).diff(moment(r.checkInAt), 'minutes');
                 if (diff > 0 && diff <= 16 * 60) totalMinutes += diff;
               }
-              attendance = 1;
+              // Quy định phòng Live: đủ 5 tiếng (300 phút) mới được tính đủ 1 công
+              attendance = totalMinutes >= 300 ? 1 : 0;
             } else if (isApprovedAdjustment) {
               // Quên check-out có giải trình duyệt -> Lấy theo giờ giải trình
               checkOut = adjOutTime || null;
@@ -516,7 +517,7 @@ export class AttendanceReportService {
                 totalMinutes = Math.max(0, checkOut.diff(checkIn, 'minutes'));
               }
               if (totalMinutes === 0) totalMinutes = 480;
-              attendance = 1;
+              attendance = totalMinutes >= 300 ? 1 : 0;
             } else if (isPastDate) {
               // Quên check-out không có giải trình duyệt -> Miss checkout: 0 công, 0 giờ
               isMissCheckout = true;
@@ -524,9 +525,9 @@ export class AttendanceReportService {
               attendance = 0;
               totalMinutes = 0;
             } else {
-              // Hôm nay, ca đang diễn ra
+              // Hôm nay, ca đang diễn ra (chưa check-out -> chưa đủ 5 tiếng)
               checkOut = null;
-              attendance = 1;
+              attendance = 0;
               totalMinutes = 0;
             }
 
@@ -1026,6 +1027,19 @@ export class AttendanceReportService {
           const reason = liveOt.reason?.trim();
           const reasonSuffix = reason ? ` (Lý do: ${reason})` : '';
           noteParts.push(`Đơn OT ca Live${timeRange} (${pct}%) đã được duyệt${reasonSuffix}`);
+        }
+        if (
+          isLiveDepartment &&
+          dayRecords.length > 0 &&
+          !isMissCheckout &&
+          checkOut &&
+          totalMinutes < 300 &&
+          !isDailyLeave &&
+          !businessTrip
+        ) {
+          const h = Math.floor(totalMinutes / 60);
+          const m = totalMinutes % 60;
+          noteParts.push(`Chưa đủ 5 tiếng ca Live (${h}h${String(m).padStart(2, '0')}p / 5h00p) - 0 công`);
         }
         const hasLiveOtForDay = Boolean(isLiveDepartment && liveOt && liveValidMins > 0);
         if (otMins > 0 && otRequest && !hasLiveOtForDay) {
