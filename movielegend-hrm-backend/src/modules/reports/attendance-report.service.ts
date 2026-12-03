@@ -1253,7 +1253,30 @@ export class AttendanceReportService {
           _rawEarly: earlyMins,
         };
 
-        userRows.push(row);
+        // Hướng 1: Chỉ hiển thị những ngày có ghi nhận check-in/check-out hoặc có phát sinh công/đơn/OT/ghi chú
+        const hasAttendanceActivity = Boolean(
+          dayRecords.length > 0 ||
+          row.checkIn ||
+          row.checkOut ||
+          row.attendance > 0 ||
+          isDailyLeave ||
+          isHalfDay ||
+          isHourlyLeave ||
+          businessTrip ||
+          isApprovedAdjustment ||
+          approvedAdjDay ||
+          approvedCompForTarget ||
+          approvedCompForCompDate ||
+          ot100 > 0 ||
+          ot150 > 0 ||
+          ot200 > 0 ||
+          approvedOtherReq ||
+          row.notes
+        );
+
+        if (hasAttendanceActivity) {
+          userRows.push(row);
+        }
         currDate.add(1, 'day');
       }
       
