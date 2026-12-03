@@ -25,6 +25,7 @@ export interface AttendanceRecord {
   checkOutLatitude?: string | number | null;
   checkOutLongitude?: string | number | null;
   status: AttendanceStatus;
+  notes?: string | null;
   createdAt?: string;
   updatedAt?: string;
   user?: EmployeeUser;

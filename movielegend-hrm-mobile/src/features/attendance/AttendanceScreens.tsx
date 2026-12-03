@@ -836,6 +836,21 @@ export function AttendanceDetailScreen() {
               )}
             </View>
           </View>
+
+          {/* Step 3 / Notes Card: Ghi chú / Lý do ra ca sớm */}
+          {Boolean((detail as any).notes?.trim()) && (
+            <View style={{ marginTop: 16, backgroundColor: '#FFFBEB', borderRadius: 18, padding: 16, borderWidth: 1, borderColor: '#FDE68A', flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
+              <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: '#FEF3C7', justifyContent: 'center', alignItems: 'center' }}>
+                <Ionicons name="document-text-outline" size={20} color="#B45309" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#92400E' }}>Ghi chú / Lý do</Text>
+                <Text style={{ fontSize: 13.5, color: '#78350F', marginTop: 3, lineHeight: 19 }}>
+                  {(detail as any).notes}
+                </Text>
+              </View>
+            </View>
+          )}
         </ScrollView>
       </View>
 

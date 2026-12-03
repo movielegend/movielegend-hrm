@@ -1411,6 +1411,7 @@ export class AttendanceService {
       checkInAt: record.checkInAt,
       checkOutAt: record.checkOutAt,
       status: record.status,
+      notes: record.notes,
       shiftAssignment: record.shiftAssignment,
       photo: record.photoFile ? { fileId: record.photoFile.id, fileUrl: record.photoFile.fileUrl } : null,
       user: (record as any).user,
