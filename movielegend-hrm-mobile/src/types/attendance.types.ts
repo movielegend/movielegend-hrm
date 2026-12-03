@@ -55,6 +55,7 @@ export interface CheckOutPayload {
   photoBase64?: string;
   faceImage?: string;
   accuracy?: number;
+  earlyCheckoutReason?: string;
 }
 
 export interface AttendanceAdjustmentPayload {

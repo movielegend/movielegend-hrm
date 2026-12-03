@@ -1,51 +1,64 @@
-import { useEffect, useState, useRef } from 'react';
-import {StyleSheet, Text, View, Pressable, ActivityIndicator, Modal, ScrollView} from 'react-native';
-import { AttendanceCamera } from './AttendanceCamera';
+import { useEffect, useRef, useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import * as Location from 'expo-location';
-import * as LocalAuthentication from 'expo-local-authentication';
-import NetInfo from '@react-native-community/netinfo';
 import { useRouter } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import MapView, { Marker, PROVIDER_GOOGLE } from '../../lib/Maps';
 import * as ImageManipulator from 'expo-image-manipulator';
-
-import { Screen } from '../../components/Screen';
-import { CustomAlert } from '../../components/CustomAlert';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { checkOut, getAttendanceHistory } from '../../api/attendance.api';
-import { uploadFile } from '../../api/uploads.api';
-import { colors } from '../../theme/colors';
-import { spacing } from '../../theme/spacing';
 import { useQueryClient } from '@tanstack/react-query';
-import { queryKeys } from '../../constants/queryKeys';
-import { useMySchedule } from '../../hooks/useShifts';
 import Toast from 'react-native-toast-message';
 
+import { CustomAlert } from '../../components/CustomAlert';
+import { checkOut, getAttendanceHistory } from '../../api/attendance.api';
+import { queryKeys } from '../../constants/queryKeys';
+import { useMySchedule } from '../../hooks/useShifts';
+import { useCurrentAttendance } from '../../hooks/useAttendance';
 import { useNetworkQuality } from '../../hooks/useNetworkQuality';
-import { LiveNetworkPingBadge } from './components/LiveNetworkPingBadge';
-import { NetworkQualityWarningModal } from './components/NetworkQualityWarningModal';
+import { colors } from '../../theme/colors';
+import { AttendanceCheckpointView } from './components/AttendanceCheckpointView';
+
+const LIVE_MIN_SHIFT_MINUTES = 4 * 60 + 55; // 295 phút (4 giờ 55 phút)
+
+function formatWorkedDuration(totalMinutes: number): string {
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours <= 0) return `${mins} phút`;
+  return `${hours} giờ ${mins} phút`;
+}
 
 export function CheckOutScreen() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const { data: schedule, isLoading: scheduleLoading } = useMySchedule();
+  const { data: currentAttendance } = useCurrentAttendance();
 
-  const { qualityInfo, isChecking: isPingChecking, measurePing, testConnectionBeforeAction } = useNetworkQuality();
+  const { qualityInfo, isChecking: isPingChecking, measurePing } = useNetworkQuality();
   const [isWeakNetworkModalVisible, setWeakNetworkModalVisible] = useState(false);
-  
-  // Find today's shift
+
   const todayStr = new Date().toISOString().substring(0, 10);
-  const todayShift = schedule?.find(s => new Date(s.workDate).toISOString().substring(0, 10) === todayStr);
+  const todayShift = schedule?.find(
+    (s) => new Date(s.workDate).toISOString().substring(0, 10) === todayStr
+  );
 
   const [location, setLocation] = useState<Location.LocationObject | null>(null);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-
   const [isCameraVisible, setCameraVisible] = useState(false);
-  const cameraRef = useRef<any>(null);
-
   const [isRefreshingLocation, setIsRefreshingLocation] = useState(false);
+
+  const [isEarlyReasonModalVisible, setEarlyReasonModalVisible] = useState(false);
+  const [earlyReason, setEarlyReason] = useState('');
+  const [earlyReasonError, setEarlyReasonError] = useState<string | null>(null);
+  const [workedMinutesSnapshot, setWorkedMinutesSnapshot] = useState<number | null>(null);
+  const earlyReasonRef = useRef('');
 
   const fetchLocation = async (showFeedback = false) => {
     setIsRefreshingLocation(true);
@@ -53,49 +66,82 @@ export function CheckOutScreen() {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
         setLocationError('Cần cấp quyền vị trí để chấm công.');
-        if (showFeedback) Toast.show({ type: 'error', text1: 'Lỗi', text2: 'Chưa cấp quyền vị trí' });
+        if (showFeedback) {
+          Toast.show({ type: 'error', text1: 'Lỗi', text2: 'Chưa cấp quyền vị trí' });
+        }
         return;
       }
+
       const lastLoc = await Location.getLastKnownPositionAsync();
-      if (lastLoc) {
-        setLocation(lastLoc);
-      }
-      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      if (lastLoc) setLocation(lastLoc);
+
+      const loc = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
       setLocation(loc);
-      if (showFeedback) Toast.show({ type: 'success', text1: 'Thành công', text2: 'Đã làm mới vị trí hiện tại' });
-    } catch (error) {
-      if (showFeedback) Toast.show({ type: 'error', text1: 'Lỗi', text2: 'Không thể lấy vị trí' });
+      setLocationError(null);
+      if (showFeedback) {
+        Toast.show({ type: 'success', text1: 'Thành công', text2: 'Đã làm mới vị trí hiện tại' });
+      }
+    } catch {
+      setLocationError('Không thể lấy vị trí hiện tại. Vui lòng bật GPS.');
+      if (showFeedback) {
+        Toast.show({ type: 'error', text1: 'Lỗi', text2: 'Không thể lấy vị trí' });
+      }
     } finally {
       setIsRefreshingLocation(false);
     }
   };
 
   useEffect(() => {
-    void fetchLocation();
+    void fetchLocation(false);
   }, []);
 
-  const proceedToVerification = async () => {
-    setCameraVisible(true);
+  const getWorkedMinutes = (): number | null => {
+    const checkInAt = currentAttendance?.attendance?.checkInAt;
+    if (!checkInAt) return null;
+    return Math.max(0, Math.floor((Date.now() - new Date(checkInAt).getTime()) / 60_000));
   };
 
-  const handleConfirm = async () => {
+  const handleConfirm = () => {
     if (locationError || !location) {
       CustomAlert.alert('Lỗi', locationError || 'Đang lấy vị trí, vui lòng chờ...');
       return;
     }
 
-    // Mở camera ngay lập tức, không bắt quét vân tay lần 2 hay chặn đo ping
+    const isLiveDepartment = Boolean((currentAttendance as any)?.isLiveDepartment);
+    const workedMinutes = getWorkedMinutes();
+
+    if (isLiveDepartment && workedMinutes !== null && workedMinutes < LIVE_MIN_SHIFT_MINUTES) {
+      setWorkedMinutesSnapshot(workedMinutes);
+      setEarlyReasonError(null);
+      setEarlyReasonModalVisible(true);
+      return;
+    }
+
+    earlyReasonRef.current = '';
+    setCameraVisible(true);
+  };
+
+  const handleSubmitEarlyReason = () => {
+    const trimmed = earlyReason.trim();
+    if (!trimmed) {
+      setEarlyReasonError('Vui lòng nhập lý do ra ca sớm trước khi check-out.');
+      return;
+    }
+    earlyReasonRef.current = trimmed;
+    setEarlyReasonError(null);
+    setEarlyReasonModalVisible(false);
     setCameraVisible(true);
   };
 
   const handleCaptureAndSubmit = async (photoUri: string) => {
     if (!location) return;
-    
+
     setLoading(true);
     try {
       if (!photoUri) throw new Error('Không thể chụp ảnh xác thực');
 
-      // Tối ưu ảnh siêu nhẹ (~20KB), xử lý tức thì trong 50ms từ Native C++
       const compressedImage = await ImageManipulator.manipulateAsync(
         photoUri,
         [{ resize: { width: 480 } }],
@@ -105,30 +151,38 @@ export function CheckOutScreen() {
       const base64Data = compressedImage.base64;
       if (!base64Data) throw new Error('Không thể mã hóa ảnh xác thực');
 
-      const payload = {
+      await checkOut({
         latitude: location.coords.latitude,
         longitude: location.coords.longitude,
         photoBase64: base64Data,
-      };
+        ...(earlyReasonRef.current ? { earlyCheckoutReason: earlyReasonRef.current } : {}),
+      });
 
-      await checkOut(payload);
-      // Cập nhật cache ngầm trong background, không chặn người dùng
       void queryClient.invalidateQueries({ queryKey: queryKeys.attendanceCurrent() });
       void queryClient.invalidateQueries({ queryKey: ['attendance'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     } catch (e: any) {
-      // If error is timeout, double check if checkout was actually recorded
-      const isTimeout = e.code === 'ECONNABORTED' || (e.message && e.message.toLowerCase().includes('timeout'));
+      const errorCode = e?.code || e?.response?.data?.code || e?.response?.data?.error?.code;
+      if (errorCode === 'EARLY_CHECKOUT_REASON_REQUIRED') {
+        setCameraVisible(false);
+        setWorkedMinutesSnapshot(getWorkedMinutes());
+        setEarlyReasonError(null);
+        setEarlyReasonModalVisible(true);
+        return;
+      }
+
+      const isTimeout =
+        e.code === 'ECONNABORTED' ||
+        (e.message && e.message.toLowerCase().includes('timeout'));
       if (isTimeout) {
         try {
           const history = await getAttendanceHistory({ limit: 1 });
-          const todayStr = new Date().toISOString().substring(0, 10);
-          const hasTodayCheckout = history.data?.some((r: any) => 
-            new Date(r.workDate).toISOString().substring(0, 10) === todayStr && !!r.checkOutAt
+          const today = new Date().toISOString().substring(0, 10);
+          const records = history.items ?? (history as any).data ?? [];
+          const hasTodayCheckout = records.some(
+            (r: any) => new Date(r.workDate).toISOString().substring(0, 10) === today && !!r.checkOutAt
           );
-          if (hasTodayCheckout) {
-            return;
-          }
+          if (hasTodayCheckout) return;
         } catch {
           // ignore verification error
         }
@@ -140,384 +194,196 @@ export function CheckOutScreen() {
   };
 
   return (
-    <Screen>
-      <View style={styles.header}>
-        <Pressable onPress={() => router.back()} style={styles.iconBtn}>
-          <MaterialCommunityIcons name="chevron-left" size={28} color="#102739" />
-        </Pressable>
-        <Text style={styles.title}>Ra ca</Text>
-        <View style={styles.iconBtnPlaceholder} />
-      </View>
-
-      <ScrollView 
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 100 + Math.max(insets.bottom, 20) }}
-      >
-        {/* Map View */}
-        <View style={styles.mapContainerWrapper}>
-          <View style={styles.mapContainer}>
-            {location ? (
-              <MapView 
-                style={styles.map}
-                provider={PROVIDER_GOOGLE}
-                initialRegion={{
-                  latitude: location.coords.latitude,
-                  longitude: location.coords.longitude,
-                  latitudeDelta: 0.01,
-                  longitudeDelta: 0.01,
-                }}
-              >
-                <Marker coordinate={{ latitude: location.coords.latitude, longitude: location.coords.longitude }} />
-              </MapView>
-            ) : (
-              <View style={[styles.map, styles.center]}>
-                <ActivityIndicator color={colors.primary} />
-              </View>
-            )}
-          </View>
-
-          {/* Map Footer Info */}
-          <View style={styles.mapFooter}>
-            <Text style={styles.privacyText}>Quyền riêng tư</Text>
-            <Pressable 
-              style={styles.refreshBtn} 
-              onPress={() => void fetchLocation(true)}
-              disabled={isRefreshingLocation}
-            >
-              {isRefreshingLocation ? (
-                <ActivityIndicator size="small" color="#102739" />
-              ) : (
-                <MaterialCommunityIcons name="refresh" size={16} color="#102739" />
-              )}
-              <Text style={styles.refreshText}>{isRefreshingLocation ? 'Đang tải...' : 'Làm mới vị trí'}</Text>
-            </Pressable>
-          </View>
-        </View>
-
-        {/* Network Info & Realtime Ping */}
-        <View style={styles.sectionContainer}>
-          <Text style={styles.sectionTitle}>Chất lượng mạng (Độ trễ Ping)</Text>
-          <LiveNetworkPingBadge
-            quality={qualityInfo}
-            isChecking={isPingChecking}
-            onRefresh={measurePing}
-          />
-          <View style={styles.wifiBox}>
-            <View style={styles.wifiIconBox}>
-              <MaterialCommunityIcons
-                name={qualityInfo.connectionType.includes('Di động') ? 'signal-cellular-3' : qualityInfo.level === 'OFFLINE' ? 'wifi-off' : 'wifi'}
-                size={24}
-                color="#102739"
-              />
-            </View>
-            <View style={styles.wifiInfoBox}>
-              <Text style={styles.wifiName}>Kết nối: {qualityInfo.connectionType}</Text>
-              <Text style={styles.wifiBssid}>
-                {qualityInfo.level === 'OFFLINE' ? 'Không có internet' : 'Đã kết nối máy chủ'}
-              </Text>
-            </View>
-            <MaterialCommunityIcons
-              name={qualityInfo.isWeak ? "alert-circle" : "check-circle"}
-              size={20}
-              color={qualityInfo.color}
-            />
-          </View>
-        </View>
-
-        {/* Shift Selection */}
-        <View style={styles.sectionContainer}>
-          <Text style={styles.sectionTitle}>Ca làm việc đang chọn</Text>
-          {scheduleLoading ? (
-            <ActivityIndicator color={colors.primary} style={{ marginTop: 20 }} />
-          ) : todayShift ? (
-            <Pressable style={styles.shiftCard}>
-              <MaterialCommunityIcons name="radiobox-marked" size={24} color="#102739" style={styles.radioIcon} />
-              <View>
-                <Text style={styles.shiftName}>{todayShift.shift?.name}</Text>
-                <Text style={styles.shiftTime}>{todayShift.shift?.startTime} - {todayShift.shift?.endTime}</Text>
-              </View>
-            </Pressable>
-          ) : (
-            <View style={styles.emptyShiftCard}>
-               <MaterialCommunityIcons name="calendar-blank-outline" size={32} color="#9CA3AF" />
-               <Text style={styles.emptyShiftText}>Bạn không có ca làm việc hôm nay.</Text>
-               <Text style={{ textAlign: 'center', color: '#6B7280', fontSize: 13, marginTop: 4 }}>Bạn vẫn có thể bấm "Xác nhận" để ra ca OT đột xuất.</Text>
-            </View>
-          )}
-        </View>
-      </ScrollView>
-
-      {/* Footer Confirm Button */}
-      <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, spacing.lg) }]}>
-        <Pressable 
-          style={[styles.confirmBtn, loading && styles.confirmBtnDisabled]} 
-          onPress={() => void handleConfirm()}
-          disabled={loading}
-        >
-          {loading ? (
-            <ActivityIndicator color="#fff" />
-          ) : (
-            <Text style={styles.confirmBtnText}>Xác nhận</Text>
-          )}
-        </Pressable>
-      </View>
-
-      {/* Camera Modal */}
-      <Modal visible={isCameraVisible} animationType="fade" transparent={false} statusBarTranslucent navigationBarTranslucent>
-        <AttendanceCamera 
-          photoUri={null} 
-          onCapture={handleCaptureAndSubmit} 
-          onClose={() => setCameraVisible(false)}
-          onSuccess={() => {
-            setCameraVisible(false);
-            router.back();
-          }}
-          title="Xác thực khuôn mặt ra ca"
-          mode="out"
-        />
-      </Modal>
-
-      {/* Network Quality Warning Modal (Lien Quan Style) */}
-      <NetworkQualityWarningModal
-        visible={isWeakNetworkModalVisible}
-        quality={qualityInfo}
-        isRetesting={isPingChecking}
-        onRetest={measurePing}
-        onProceed={() => {
-          setWeakNetworkModalVisible(false);
-          void proceedToVerification();
+    <>
+      <AttendanceCheckpointView
+        mode="out"
+        title="Ra ca"
+        cameraTitle="Xác thực khuôn mặt ra ca"
+        confirmLabel="Xác nhận ra ca"
+        onBack={() => router.back()}
+        location={location}
+        locationError={locationError}
+        isRefreshingLocation={isRefreshingLocation}
+        onRefreshLocation={() => void fetchLocation(true)}
+        qualityInfo={qualityInfo}
+        isPingChecking={isPingChecking}
+        onRefreshPing={measurePing}
+        scheduleLoading={scheduleLoading}
+        todayShift={todayShift}
+        loading={loading}
+        onConfirm={handleConfirm}
+        isCameraVisible={isCameraVisible}
+        onCloseCamera={() => setCameraVisible(false)}
+        onCapturePhoto={handleCaptureAndSubmit}
+        onCameraSuccess={() => {
+          setCameraVisible(false);
+          router.back();
         }}
-        onCancel={() => setWeakNetworkModalVisible(false)}
+        isWeakNetworkModalVisible={isWeakNetworkModalVisible}
+        onWeakNetworkProceed={() => {
+          setWeakNetworkModalVisible(false);
+          setCameraVisible(true);
+        }}
+        onWeakNetworkCancel={() => setWeakNetworkModalVisible(false)}
       />
-    </Screen>
+
+      {/* Early Checkout Reason Modal (Phòng Live < 4h55p) */}
+      <Modal
+        visible={isEarlyReasonModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEarlyReasonModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalBackdrop}
+        >
+          <View style={styles.modalCard}>
+            <View style={styles.modalIconWrap}>
+              <MaterialCommunityIcons name="clock-alert-outline" size={28} color="#D97706" />
+            </View>
+
+            <Text style={styles.modalTitle}>Nhập lý do ra ca sớm</Text>
+            <Text style={styles.modalDesc}>
+              Ca phòng Live yêu cầu tối thiểu 4 giờ 55 phút.
+              {workedMinutesSnapshot !== null
+                ? ` Hiện tại bạn mới làm được ${formatWorkedDuration(workedMinutesSnapshot)}.`
+                : ' Bạn chưa làm đủ thời gian quy định.'}
+            </Text>
+
+            <TextInput
+              style={[styles.reasonInput, earlyReasonError && styles.reasonInputError]}
+              placeholder="Nhập lý do ra ca sớm..."
+              placeholderTextColor="#94A3B8"
+              multiline
+              numberOfLines={3}
+              textAlignVertical="top"
+              value={earlyReason}
+              onChangeText={(text) => {
+                setEarlyReason(text);
+                if (earlyReasonError && text.trim()) setEarlyReasonError(null);
+              }}
+              autoFocus
+            />
+
+            {earlyReasonError && (
+              <Text style={styles.errorText}>{earlyReasonError}</Text>
+            )}
+
+            <View style={styles.modalActions}>
+              <Pressable
+                style={({ pressed }) => [styles.cancelBtn, pressed && styles.btnPressed]}
+                onPress={() => setEarlyReasonModalVisible(false)}
+              >
+                <Text style={styles.cancelBtnText}>Hủy</Text>
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [styles.submitBtn, pressed && styles.btnPressed]}
+                onPress={handleSubmitEarlyReason}
+              >
+                <Text style={styles.submitBtnText}>Tiếp tục ra ca</Text>
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  center: {
+  modalBackdrop: {
     flex: 1,
+    backgroundColor: 'rgba(7, 15, 24, 0.65)',
     justifyContent: 'center',
     alignItems: 'center',
+    padding: 20,
   },
-  text: {
-    marginBottom: spacing.md,
-    fontSize: 16,
-    color: colors.text,
+  modalCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 22,
+    width: '100%',
+    maxWidth: 380,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
-  btn: {
-    backgroundColor: colors.primary,
-    padding: spacing.md,
-    borderRadius: 8,
-  },
-  btnText: {
-    color: '#fff',
-    fontWeight: 'bold',
-  },
-  header: {
-    flexDirection: 'row',
+  modalIconWrap: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    backgroundColor: '#FEF3C7',
+    justifyContent: 'center',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-    backgroundColor: '#FAFAFA',
+    alignSelf: 'center',
+    marginBottom: 14,
   },
-  iconBtn: {
-    padding: 8,
-  },
-  iconBtnPlaceholder: {
-    width: 44,
-  },
-  title: {
+  modalTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#102739',
-  },
-  mapContainerWrapper: {
-    marginHorizontal: spacing.md,
-    marginTop: spacing.md,
-  },
-  mapContainer: {
-    height: 200,
-    borderRadius: 24,
-    overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
-    elevation: 4,
-    backgroundColor: '#FFF',
-  },
-  map: {
-    flex: 1,
-  },
-  mapFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: spacing.sm,
-    paddingTop: spacing.md,
-  },
-  privacyText: {
-    fontSize: 13,
-    color: '#6B7280',
-    textDecorationLine: 'underline',
-  },
-  refreshBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  refreshText: {
-    fontSize: 13,
-    color: '#102739',
-    fontWeight: '600',
-  },
-  sectionContainer: {
-    marginTop: spacing.xl,
-    paddingHorizontal: spacing.md,
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#102739',
-    marginBottom: spacing.md,
-  },
-  wifiBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    padding: spacing.md,
-    borderRadius: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  wifiIconBox: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#F3F4F6',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: spacing.md,
-  },
-  wifiInfoBox: {
-    flex: 1,
-  },
-  wifiName: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#102739',
-    marginBottom: 2,
-  },
-  wifiBssid: {
-    fontSize: 13,
-    color: '#6B7280',
-  },
-  shiftCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F9FAFB',
-    padding: spacing.lg,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-  },
-  radioIcon: {
-    marginRight: spacing.md,
-  },
-  shiftName: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#102739',
-    marginBottom: 4,
-  },
-  shiftTime: {
-    fontSize: 14,
-    color: '#4B5563',
-  },
-  emptyShiftCard: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
-    padding: spacing.xl,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderStyle: 'dashed',
-  },
-  emptyShiftText: {
-    marginTop: spacing.sm,
-    fontSize: 14,
-    color: '#6B7280',
+    color: colors.text,
     textAlign: 'center',
+    marginBottom: 6,
   },
-  footer: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    padding: spacing.md,
-    backgroundColor: '#fff',
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
+  modalDesc: {
+    fontSize: 13.5,
+    color: colors.textLight,
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 16,
   },
-  confirmBtn: {
-    backgroundColor: '#102739',
-    paddingVertical: spacing.lg,
-    borderRadius: 24,
-    alignItems: 'center',
-    shadowColor: '#102739',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 12,
-    elevation: 4,
+  reasonInput: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    padding: 12,
+    minHeight: 88,
+    fontSize: 14,
+    color: colors.text,
   },
-  confirmBtnDisabled: {
-    opacity: 0.7,
+  reasonInputError: {
+    borderColor: '#EF4444',
+    backgroundColor: '#FEF2F2',
   },
-  confirmBtnText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  cameraModal: {
-    flex: 1,
-    backgroundColor: '#000',
-  },
-  fullCamera: {
-    flex: 1,
-  },
-  cameraControls: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: spacing.xl,
-    paddingBottom: spacing.xxl,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-  },
-  cameraCancelBtn: {
-    padding: spacing.md,
-  },
-  cameraBtnText: {
-    color: '#fff',
-    fontSize: 16,
+  errorText: {
+    fontSize: 12.5,
+    color: '#DC2626',
     fontWeight: '600',
+    marginTop: 6,
   },
-  cameraCaptureBtn: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: '#102739',
-    justifyContent: 'center',
+  modalActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 18,
+  },
+  cancelBtn: {
+    flex: 1,
+    paddingVertical: 13,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
     alignItems: 'center',
-    borderWidth: 4,
-    borderColor: 'rgba(255,255,255,0.3)',
+  },
+  cancelBtnText: {
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  submitBtn: {
+    flex: 1.4,
+    paddingVertical: 13,
+    borderRadius: 12,
+    backgroundColor: '#BE123C',
+    alignItems: 'center',
+  },
+  submitBtnText: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  btnPressed: {
+    transform: [{ scale: 0.97 }],
+    opacity: 0.9,
   },
 });
