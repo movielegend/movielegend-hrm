@@ -293,6 +293,13 @@ export class CheckOutDto {
   @IsNumber()
   @Min(0)
   accuracy?: number;
+
+  @ApiPropertyOptional({
+    description: 'Lý do ra ca sớm (bắt buộc với nhân sự phòng Live khi làm < 4h55p).',
+  })
+  @IsOptional()
+  @IsString()
+  earlyCheckoutReason?: string;
 }
 
 export class CreateAttendanceAdjustmentDto {

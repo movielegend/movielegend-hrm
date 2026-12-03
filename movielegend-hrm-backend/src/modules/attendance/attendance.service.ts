@@ -465,6 +465,16 @@ export class AttendanceService {
       throw badRequest('SHIFT_ALREADY_EXPIRED', 'Ca làm việc đã hết hạn check-out và được tính là quên check-out (0 công). Bạn có thể làm đơn giải trình bổ sung check-out nếu cần!');
     }
 
+    const workedMinutes = this.minutesBetween(record.checkInAt, now);
+    const earlyCheckoutReason = dto.earlyCheckoutReason?.trim();
+    const LIVE_MIN_SHIFT_MINUTES = 4 * 60 + 55; // 295 phút (4 giờ 55 phút)
+    if (isLiveDepartment && workedMinutes < LIVE_MIN_SHIFT_MINUTES && !earlyCheckoutReason) {
+      throw badRequest(
+        'EARLY_CHECKOUT_REASON_REQUIRED',
+        'Nhân sự phòng Live làm chưa đủ 4 giờ 55 phút. Vui lòng nhập lý do ra ca sớm trước khi check-out.'
+      );
+    }
+
     let photo = dto.photoFileId ? await this.validateAttendancePhoto(dto.photoFileId, actor.userId) : null;
     let faceImage = photo?.fileUrl ?? dto.faceImage;
     const rawBase64 = dto.photoBase64 || (dto as any).photoBase64;
@@ -526,6 +536,16 @@ export class AttendanceService {
         }
       }
 
+      const earlyNote =
+        isLiveDepartment && workedMinutes < LIVE_MIN_SHIFT_MINUTES && earlyCheckoutReason
+          ? `Ra ca sớm (${workedMinutes} phút): ${earlyCheckoutReason}`
+          : undefined;
+      const mergedNotes = earlyNote
+        ? record.notes
+          ? `${record.notes} | ${earlyNote}`
+          : earlyNote
+        : undefined;
+
       const updated = await tx.attendanceRecord.updateMany({
         where: { id: record.id, checkOutAt: null },
         data: {
@@ -535,6 +555,7 @@ export class AttendanceService {
           checkOutPhotoFileId: finalPhotoId ?? photo?.id,
           checkOutIp: ip,
           status: AttendanceStatus.CHECKED_OUT,
+          ...(mergedNotes ? { notes: mergedNotes } : {}),
         },
       });
       if (updated.count === 0) throw conflict('ALREADY_CHECKED_OUT', 'Bảng công đã checkout');
@@ -692,6 +713,7 @@ export class AttendanceService {
         return {
           state: this.stateFor(openRecord),
           attendance: this.toAttendanceSummary(openRecord),
+          isLiveDepartment: isLive,
         };
       }
     }
@@ -727,6 +749,7 @@ export class AttendanceService {
     return {
       state: this.stateFor(record),
       attendance: this.toAttendanceSummary(record),
+      isLiveDepartment: isLive,
     };
   }
 
@@ -1388,6 +1411,7 @@ export class AttendanceService {
       checkInAt: record.checkInAt,
       checkOutAt: record.checkOutAt,
       status: record.status,
+      notes: record.notes,
       shiftAssignment: record.shiftAssignment,
       photo: record.photoFile ? { fileId: record.photoFile.id, fileUrl: record.photoFile.fileUrl } : null,
       user: (record as any).user,

@@ -252,6 +252,19 @@ export function AdminAttendanceDetailScreen() {
             </Text>
           </View>
         </View>
+
+        {/* Card 7: Ghi chú / Lý do ra ca sớm */}
+        {Boolean(detail.notes?.trim()) && (
+          <View style={styles.notesCard}>
+            <View style={styles.notesIconWrapper}>
+              <Ionicons name="document-text-outline" size={20} color="#B45309" />
+            </View>
+            <View style={{ flex: 1, marginLeft: 12 }}>
+              <Text style={styles.notesTitle}>Ghi chú / Lý do</Text>
+              <Text style={styles.notesText}>{detail.notes}</Text>
+            </View>
+          </View>
+        )}
       </ScrollView>
 
       {/* Fullscreen Image Modal */}
@@ -546,6 +559,34 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#94A3B8',
     marginTop: 2,
+  },
+  notesCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: '#FFFBEB',
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  notesIconWrapper: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: '#FEF3C7',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  notesTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#92400E',
+  },
+  notesText: {
+    fontSize: 13,
+    color: '#78350F',
+    marginTop: 3,
+    lineHeight: 19,
   },
   imageModalOverlay: {
     flex: 1,
