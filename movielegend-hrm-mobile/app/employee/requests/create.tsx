@@ -7,6 +7,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
 import { requestCameraPermissionWithFallback } from '../../../src/utils/mediaPermissions';
 import { Screen } from '../../../src/components/Screen';
 import { colors } from '../../../src/theme/colors';
@@ -275,6 +276,7 @@ export default function CreateRequestScreen() {
   const [otProposedPercent, setOtProposedPercent] = useState<number>(100);
   const [shift, setShift] = useState<Shift | null>(null);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [attachedDoc, setAttachedDoc] = useState<{ uri: string; name: string; mimeType: string } | null>(null);
   const [hasVat, setHasVat] = useState(false);
   const [showVatModal, setShowVatModal] = useState(false);
 
@@ -789,10 +791,41 @@ export default function CreateRequestScreen() {
       });
       if (!result.canceled && result.assets && result.assets.length > 0 && result.assets[0]?.uri) {
         setPhotoUri(result.assets[0].uri);
+        setAttachedDoc(null);
       }
     } catch (err) {
       console.log('Pick photo error:', err);
       showAlert('Lỗi', 'Không thể chọn ảnh từ máy.');
+    }
+  };
+
+  const handlePickDocument = async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: [
+          'application/pdf',
+          'application/msword',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'application/vnd.ms-excel',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'image/*',
+        ],
+        copyToCacheDirectory: true,
+      });
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        const asset = result.assets[0];
+        if (asset?.uri) {
+          setAttachedDoc({
+            uri: asset.uri,
+            name: asset.name || `document_${Date.now()}.pdf`,
+            mimeType: asset.mimeType || 'application/pdf',
+          });
+          setPhotoUri(null);
+        }
+      }
+    } catch (err) {
+      console.log('Pick document error:', err);
+      showAlert('Lỗi', 'Không thể chọn tệp từ thiết bị.');
     }
   };
 
@@ -1585,8 +1618,8 @@ export default function CreateRequestScreen() {
     }
 
     if (selectedType === 'EXPENSE') {
-      if (!photoUri) {
-        showAlert('Lỗi', 'Vui lòng đính kèm ảnh minh chứng (Hóa đơn/Chứng từ).');
+      if (!photoUri && !attachedDoc) {
+        showAlert('Lỗi', 'Vui lòng đính kèm ảnh hoặc file PDF chứng từ (Hóa đơn/Chứng từ).');
         return;
       }
     }
@@ -1594,15 +1627,34 @@ export default function CreateRequestScreen() {
     setIsSubmitting(true);
     try {
       let uploadedUrl = null;
-      if (photoUri) {
+      let uploadedFileName = '';
+      if (attachedDoc) {
         try {
           const res = await uploadFile({
+            uri: attachedDoc.uri,
+            name: attachedDoc.name,
+            mimeType: attachedDoc.mimeType,
+            purpose: 'TASK_ATTACHMENT',
+          });
+          uploadedUrl = res.fileUrl;
+          uploadedFileName = attachedDoc.name;
+        } catch (uploadErr) {
+          console.log('Upload doc error', uploadErr);
+          showAlert('Lỗi', 'Không thể tải tệp đính kèm lên. Vui lòng thử lại.');
+          setIsSubmitting(false);
+          return;
+        }
+      } else if (photoUri) {
+        try {
+          const fileName = `request_proof_${Date.now()}.jpg`;
+          const res = await uploadFile({
             uri: photoUri,
-            name: `request_proof_${Date.now()}.jpg`,
+            name: fileName,
             mimeType: 'image/jpeg',
             purpose: 'EMPLOYEE_DOCUMENT'
           });
           uploadedUrl = res.fileUrl;
+          uploadedFileName = fileName;
         } catch (uploadErr) {
           console.log('Upload error', uploadErr);
           showAlert('Lỗi', 'Không thể tải ảnh lên. Vui lòng thử lại.');
@@ -1611,8 +1663,10 @@ export default function CreateRequestScreen() {
         }
       }
 
+      const uploadedFileEntry = uploadedUrl ? [{ url: uploadedUrl, name: uploadedFileName || 'Tài liệu đính kèm' }] : undefined;
+
       const attachmentMetadata = {
-        ...(uploadedUrl ? { image: uploadedUrl, images: [uploadedUrl] } : {}),
+        ...(uploadedUrl ? { image: uploadedUrl, images: [uploadedUrl], files: uploadedFileEntry } : {}),
         ...(isAdvance ? {
           month: (fromDate || new Date()).getMonth() + 1,
           year: (fromDate || new Date()).getFullYear(),
@@ -1625,13 +1679,16 @@ export default function CreateRequestScreen() {
           hasVat: Boolean(hasVat),
           vatInvoiceUrl: uploadedUrl || undefined,
           images: uploadedUrl ? [uploadedUrl] : undefined,
+          files: uploadedFileEntry,
         } : {}),
         ...(isPurchase ? {
           itemName: purchaseItemName.trim(),
           quantity: purchaseQuantity.trim(),
           neededDate: fromDate ? fromDate.toISOString() : undefined,
           hasVat: Boolean(hasVat),
+          vatInvoiceUrl: uploadedUrl || undefined,
           images: uploadedUrl ? [uploadedUrl] : undefined,
+          files: uploadedFileEntry,
         } : {}),
         ...(isBusinessTrip ? {
           location: tripLocation.trim(),
@@ -3319,6 +3376,70 @@ export default function CreateRequestScreen() {
                     : '1. Leader PB duyệt ➔ 2. HR đối chứng báo giá ➔ 3. Kế toán / BGĐ duyệt'}
                 </Text>
               </View>
+
+              {/* Tài liệu / Báo giá / PDF đính kèm (Tùy chọn) */}
+              <View style={styles.formItem}>
+                <Text style={styles.formLabel}>
+                  Báo giá / Tài liệu PDF / Ảnh mẫu (Tùy chọn)
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                  <Pressable
+                    style={[styles.expenseProofBtn, attachedDoc && styles.expenseProofBtnActive]}
+                    onPress={() => void handlePickDocument()}
+                  >
+                    <MaterialCommunityIcons
+                      name={attachedDoc ? 'check-circle' : 'file-pdf-box'}
+                      size={20}
+                      color={attachedDoc ? '#102739' : '#DC2626'}
+                    />
+                    <Text style={[styles.expenseProofBtnText, attachedDoc && styles.expenseProofBtnTextActive]}>
+                      Chọn PDF / File
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.expenseProofBtn, photoUri && styles.expenseProofBtnActive]}
+                    onPress={handlePickPhoto}
+                  >
+                    <MaterialCommunityIcons
+                      name={photoUri ? 'check-circle' : 'file-image-outline'}
+                      size={20}
+                      color={photoUri ? '#102739' : '#475569'}
+                    />
+                    <Text style={[styles.expenseProofBtnText, photoUri && styles.expenseProofBtnTextActive]}>
+                      Chọn ảnh
+                    </Text>
+                  </Pressable>
+                  <Pressable style={styles.expenseProofBtn} onPress={handleTakePhoto}>
+                    <MaterialCommunityIcons name="camera-outline" size={20} color="#475569" />
+                    <Text style={styles.expenseProofBtnText}>Chụp ảnh</Text>
+                  </Pressable>
+                </View>
+
+                {attachedDoc && (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 12, padding: 12, marginTop: 10 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, gap: 10, marginRight: 8 }}>
+                      <MaterialCommunityIcons name="file-document-outline" size={24} color="#DC2626" />
+                      <Text style={{ fontSize: 13, fontWeight: '600', color: '#0F172A', flex: 1 }} numberOfLines={1}>
+                        {attachedDoc.name}
+                      </Text>
+                    </View>
+                    <TouchableOpacity onPress={() => setAttachedDoc(null)}>
+                      <MaterialCommunityIcons name="close-circle" size={20} color="#64748B" />
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {photoUri && (
+                  <View style={styles.photoPreviewWrap}>
+                    <TouchableOpacity onPress={() => setIsFullScreenPhoto(true)} style={{ width: '100%', height: '100%' }}>
+                      <Image source={{ uri: photoUri }} style={styles.photoPreview} />
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.removePhotoBtn} onPress={() => setPhotoUri(null)}>
+                      <MaterialCommunityIcons name="close" size={16} color="#fff" />
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
             </>
           ) : isAdvance ? (
             <>
@@ -3656,9 +3777,22 @@ export default function CreateRequestScreen() {
               {/* Ảnh / Tệp minh chứng */}
               <View style={styles.formItem}>
                 <Text style={styles.formLabel}>
-                  Ảnh / Tệp minh chứng <Text style={styles.required}>*</Text>
+                  Ảnh / Tệp PDF minh chứng <Text style={styles.required}>*</Text>
                 </Text>
-                <View style={{ flexDirection: 'row', gap: 10 }}>
+                <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                  <Pressable
+                    style={[styles.expenseProofBtn, attachedDoc && styles.expenseProofBtnActive]}
+                    onPress={() => void handlePickDocument()}
+                  >
+                    <MaterialCommunityIcons
+                      name={attachedDoc ? 'check-circle' : 'file-pdf-box'}
+                      size={20}
+                      color={attachedDoc ? '#102739' : '#DC2626'}
+                    />
+                    <Text style={[styles.expenseProofBtnText, attachedDoc && styles.expenseProofBtnTextActive]}>
+                      Chọn PDF / File
+                    </Text>
+                  </Pressable>
                   <Pressable 
                     style={[styles.expenseProofBtn, photoUri && styles.expenseProofBtnActive]} 
                     onPress={handlePickPhoto}
@@ -3669,7 +3803,7 @@ export default function CreateRequestScreen() {
                       color={photoUri ? "#102739" : "#475569"} 
                     />
                     <Text style={[styles.expenseProofBtnText, photoUri && styles.expenseProofBtnTextActive]}>
-                      Chọn từ máy
+                      Chọn ảnh
                     </Text>
                   </Pressable>
                   <Pressable style={styles.expenseProofBtn} onPress={handleTakePhoto}>
@@ -3681,6 +3815,20 @@ export default function CreateRequestScreen() {
                     <Text style={styles.expenseProofBtnText}>Chụp ảnh</Text>
                   </Pressable>
                 </View>
+
+                {attachedDoc && (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 12, padding: 12, marginTop: 10 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, gap: 10, marginRight: 8 }}>
+                      <MaterialCommunityIcons name="file-document-outline" size={24} color="#DC2626" />
+                      <Text style={{ fontSize: 13, fontWeight: '600', color: '#0F172A', flex: 1 }} numberOfLines={1}>
+                        {attachedDoc.name}
+                      </Text>
+                    </View>
+                    <TouchableOpacity onPress={() => setAttachedDoc(null)}>
+                      <MaterialCommunityIcons name="close-circle" size={20} color="#64748B" />
+                    </TouchableOpacity>
+                  </View>
+                )}
 
                 {photoUri && (
                   <View style={styles.photoPreviewWrap}>
