@@ -513,8 +513,8 @@ export class AttendanceReportService {
                   validLiveIntervals.push({ startMs: r.checkInAt.getTime(), endMs: r.checkOutAt.getTime() });
                 }
               }
-              // Quy định phòng Live: đủ 4h55p (295 phút) tính 1 công; dưới 4h55p là 0 công
-              attendance = totalMinutes >= 295 ? 1 : 0;
+              // Quy định phòng Live: đủ 4h55p (295 phút) tính 1 công; riêng ngày 2026-12-14 đóng tạm điều kiện này
+              attendance = (dateStr === '2026-12-14' || totalMinutes >= 295) ? 1 : 0;
             } else if (isApprovedAdjustment) {
               // Quên check-out có giải trình duyệt -> Lấy theo giờ giải trình
               checkOut = adjOutTime || null;
@@ -526,7 +526,7 @@ export class AttendanceReportService {
                 }
               }
               if (totalMinutes === 0) totalMinutes = 480;
-              attendance = totalMinutes >= 295 ? 1 : 0;
+              attendance = (dateStr === '2026-12-14' || totalMinutes >= 295) ? 1 : 0;
             } else if (isPastDate) {
               // Quên check-out không có giải trình duyệt -> Miss checkout: 0 công, 0 giờ
               isMissCheckout = true;
@@ -1056,6 +1056,7 @@ export class AttendanceReportService {
         }
         if (
           isLiveDepartment &&
+          dateStr !== '2026-12-14' &&
           dayRecords.length > 0 &&
           !isMissCheckout &&
           checkOut &&
@@ -1253,13 +1254,17 @@ export class AttendanceReportService {
           const otExcess = Math.max(0, approvedOtForDeduct - rawSurplusMinutes);
           officialTotalMinutes = Math.max(0, rawOfficialMins - otExcess);
 
-          // Đánh giá lại công ngày Live theo giờ chính thức sau khi trừ OT (chỉ áp dụng ngày đi làm thường, không phải nghỉ phép/làm bù)
+          // Đánh giá lại công ngày Live theo giờ chính thức sau khi trừ OT (chỉ áp dụng ngày đi làm thường, không phải nghỉ phép/làm bù; miễn tạm ngày 2026-12-14)
           if (dayRecords.length > 0 && !isDailyLeave && !approvedCompForTarget && !approvedCompForCompDate) {
-            attendance = officialTotalMinutes >= 295 ? 1 : 0;
-            if (officialTotalMinutes < 295 && totalMinutes >= 295) {
-              const h = Math.floor(officialTotalMinutes / 60);
-              const m = officialTotalMinutes % 60;
-              noteParts.push(`Sau trừ OT còn ${h}h${String(m).padStart(2, '0')}p (< 4h55p) - 0 công`);
+            if (dateStr === '2026-12-14') {
+              attendance = 1;
+            } else {
+              attendance = officialTotalMinutes >= 295 ? 1 : 0;
+              if (officialTotalMinutes < 295 && totalMinutes >= 295) {
+                const h = Math.floor(officialTotalMinutes / 60);
+                const m = officialTotalMinutes % 60;
+                noteParts.push(`Sau trừ OT còn ${h}h${String(m).padStart(2, '0')}p (< 4h55p) - 0 công`);
+              }
             }
           }
         }

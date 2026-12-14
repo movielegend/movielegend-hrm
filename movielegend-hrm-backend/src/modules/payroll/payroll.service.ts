@@ -1553,16 +1553,17 @@ export class PayrollService {
     let earlyLeaveMinutes = 0;
 
     if (isLive) {
-      // Phòng Live: gom theo ngày, tổng thời gian các lượt hợp lệ trong ngày >= 4 tiếng 55 phút (295 phút) mới tính 1 công
-      const dayStats = new Map<string, { minutes: number; hasAdjusted: boolean }>();
+      // Phòng Live: gom theo ngày, tổng thời gian các lượt hợp lệ trong ngày >= 4 tiếng 55 phút (295 phút) mới tính 1 công (miễn tạm ngày 2026-12-14)
+      const dayStats = new Map<string, { minutes: number; hasAdjusted: boolean; hasValidCheckout: boolean }>();
       for (const record of records) {
         const dayKey = record.workDate.toISOString().slice(0, 10);
-        const cur = dayStats.get(dayKey) || { minutes: 0, hasAdjusted: false };
+        const cur = dayStats.get(dayKey) || { minutes: 0, hasAdjusted: false, hasValidCheckout: false };
         if (record.status === 'ADJUSTED') cur.hasAdjusted = true;
         if (record.checkOutAt && record.status !== 'MISSING') {
           const diff = Math.floor((record.checkOutAt.getTime() - record.checkInAt.getTime()) / 60_000);
           if (diff > 0 && diff <= 16 * 60) {
             cur.minutes += diff;
+            cur.hasValidCheckout = true;
             regularWorkedMinutes += diff;
           }
         }
@@ -1571,8 +1572,9 @@ export class PayrollService {
         }
         dayStats.set(dayKey, cur);
       }
-      for (const stat of dayStats.values()) {
-        if (stat.minutes >= 295 || stat.hasAdjusted) {
+      for (const [dayKey, stat] of dayStats.entries()) {
+        const isLiveMinExempt = dayKey === '2026-12-14';
+        if ((isLiveMinExempt && stat.hasValidCheckout) || stat.minutes >= 295 || stat.hasAdjusted) {
           actualWorkingDays += 1;
         }
       }

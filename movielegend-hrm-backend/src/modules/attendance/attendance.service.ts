@@ -468,7 +468,10 @@ export class AttendanceService {
     const workedMinutes = this.minutesBetween(record.checkInAt, now);
     const earlyCheckoutReason = dto.earlyCheckoutReason?.trim();
     const LIVE_MIN_SHIFT_MINUTES = 4 * 60 + 55; // 295 phút (4 giờ 55 phút)
-    if (isLiveDepartment && workedMinutes < LIVE_MIN_SHIFT_MINUTES && !earlyCheckoutReason) {
+    const recordWorkDateStr = record.workDate.toISOString().slice(0, 10);
+    const currentVnDateStr = this.businessTime.businessDateString(now);
+    const isLiveMinExempt = recordWorkDateStr === '2026-12-14' || currentVnDateStr === '2026-12-14';
+    if (!isLiveMinExempt && isLiveDepartment && workedMinutes < LIVE_MIN_SHIFT_MINUTES && !earlyCheckoutReason) {
       throw badRequest(
         'EARLY_CHECKOUT_REASON_REQUIRED',
         'Nhân sự phòng Live làm chưa đủ 4 giờ 55 phút. Vui lòng nhập lý do ra ca sớm trước khi check-out.'
@@ -1894,12 +1897,12 @@ export class AttendanceService {
           dayNotes = 'Quên check-out (0 công)';
         } else if (hasValidRecordCheckOut) {
           if (isLiveDepartment) {
-            // Tính công dựa trên giờ chính thức sau khi trừ phần OT giao nhau (ngưỡng >= 295 phút = 4h55p)
+            // Tính công dựa trên giờ chính thức sau khi trừ phần OT giao nhau (ngưỡng >= 295 phút = 4h55p; miễn tạm ngày 2026-12-14)
             const rawOfficialForCong = Math.min(dayLiveValidMinutes, 300);
             const rawSurplusForCong = Math.max(0, dayLiveValidMinutes - 300);
             const otExcessForCong = Math.max(0, dayOverlapOtMinutes - rawSurplusForCong);
             const finalOfficialForCong = Math.max(0, rawOfficialForCong - otExcessForCong);
-            if (finalOfficialForCong >= 295) {
+            if (dStr === '2026-12-14' || finalOfficialForCong >= 295) {
               actualWorkingDays += 1;
             } else {
               const h = Math.floor(finalOfficialForCong / 60);
