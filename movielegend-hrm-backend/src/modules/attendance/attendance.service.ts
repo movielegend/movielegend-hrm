@@ -1741,6 +1741,8 @@ export class AttendanceService {
     let paidLeaveDays = 0;
     let unpaidLeaveDays = 0;
     let totalWorkedMinutes = 0;
+    let totalSurplusMinutes = 0;
+    let totalRawSurplusMinutes = 0;
     let totalLateMinutes = 0;
     let totalEarlyMinutes = 0;
     let totalOtMinutes = 0;
@@ -1797,6 +1799,7 @@ export class AttendanceService {
       const record = recordMap.get(dStr);
       const dayRecordsList = recordsByDayMap.get(dStr) || [];
       let dayLiveValidMinutes = 0;
+      const validLiveIntervals: Array<{ startMs: number; endMs: number }> = [];
       if (isLiveDepartment && dayRecordsList.length > 0) {
         for (const r of dayRecordsList) {
           if (
@@ -1808,23 +1811,43 @@ export class AttendanceService {
             const diffMins = Math.floor((r.checkOutAt.getTime() - r.checkInAt.getTime()) / 60000);
             if (diffMins > 0 && diffMins <= 16 * 60) {
               dayLiveValidMinutes += diffMins;
+              validLiveIntervals.push({ startMs: r.checkInAt.getTime(), endMs: r.checkOutAt.getTime() });
             }
           }
         }
       }
-      let dayOtHours = 0;
+      const calcOtOverlapMins = (otStartMs: number, otEndMs: number, maxCapMins?: number) => {
+        if (!isLiveDepartment || validLiveIntervals.length === 0 || otEndMs <= otStartMs) return 0;
+        let overlap = 0;
+        for (const iv of validLiveIntervals) {
+          const s = Math.max(iv.startMs, otStartMs);
+          const e = Math.min(iv.endMs, otEndMs);
+          if (e > s) overlap += Math.floor((e - s) / 60000);
+        }
+        return maxCapMins !== undefined ? Math.min(overlap, maxCapMins) : overlap;
+      };
+      let dayOtMinutes = 0;
+      let dayOverlapOtMinutes = 0;
       const dayLiveOts = liveOtReports.filter((lot) => lot.otDate.toISOString().slice(0, 10) === dStr);
       for (const lot of dayLiveOts) {
         if (lot.validOtMinutes > 0) {
-          dayOtHours += lot.validOtMinutes / 60;
+          dayOtMinutes += lot.validOtMinutes;
+          if (lot.startTime && lot.endTime) {
+            dayOverlapOtMinutes += calcOtOverlapMins(lot.startTime.getTime(), lot.endTime.getTime(), lot.validOtMinutes);
+          } else {
+            dayOverlapOtMinutes += lot.validOtMinutes;
+          }
         }
       }
-      if (!isLiveDepartment || dayOtHours === 0) {
+      if (!isLiveDepartment || dayOtMinutes === 0) {
         const dayOts = ots.filter((o) => o.workDate.toISOString().slice(0, 10) === dStr);
         for (const ot of dayOts) {
-          dayOtHours += Math.max(0, (ot.endAt.getTime() - ot.startAt.getTime()) / 3600000);
+          const otMins = Math.max(0, Math.floor((ot.endAt.getTime() - ot.startAt.getTime()) / 60000));
+          dayOtMinutes += otMins;
+          dayOverlapOtMinutes += calcOtOverlapMins(ot.startAt.getTime(), ot.endAt.getTime(), otMins);
         }
       }
+      const dayOtHours = dayOtMinutes / 60;
 
       const dayLeave = leaves.find(
         (l) => l.startDate.toISOString().slice(0, 10) <= dStr && l.endDate.toISOString().slice(0, 10) >= dStr,
@@ -1871,12 +1894,16 @@ export class AttendanceService {
           dayNotes = 'Quên check-out (0 công)';
         } else if (hasValidRecordCheckOut) {
           if (isLiveDepartment) {
-            // Phòng Live: đủ 4 tiếng 55 phút (295 phút) mới tính đủ 1 công
-            if (dayLiveValidMinutes >= 295) {
+            // Tính công dựa trên giờ chính thức sau khi trừ phần OT giao nhau (ngưỡng >= 295 phút = 4h55p)
+            const rawOfficialForCong = Math.min(dayLiveValidMinutes, 300);
+            const rawSurplusForCong = Math.max(0, dayLiveValidMinutes - 300);
+            const otExcessForCong = Math.max(0, dayOverlapOtMinutes - rawSurplusForCong);
+            const finalOfficialForCong = Math.max(0, rawOfficialForCong - otExcessForCong);
+            if (finalOfficialForCong >= 295) {
               actualWorkingDays += 1;
             } else {
-              const h = Math.floor(dayLiveValidMinutes / 60);
-              const m = dayLiveValidMinutes % 60;
+              const h = Math.floor(finalOfficialForCong / 60);
+              const m = finalOfficialForCong % 60;
               const liveNote = `Chưa đủ 4h55p ca Live (${h}h${String(m).padStart(2, '0')}p / 4h55p - 0 công)`;
               dayNotes = dayNotes ? `${dayNotes} | ${liveNote}` : liveNote;
             }
@@ -1954,8 +1981,18 @@ export class AttendanceService {
       }
 
       let dayWorkedMins = 0;
+      let daySurplusMins = 0;
+      let dayRawSurplusMins = 0;
       if (isLiveDepartment && dayLiveValidMinutes > 0 && dayStatus !== 'MISSING_CHECKOUT' && !businessTrip) {
-        dayWorkedMins = dayLiveValidMinutes;
+        // Giờ làm chính thức tối đa 5 tiếng (300 phút); phần vượt > 300p tách sang bảng phút dư
+        const rawOfficialMins = Math.min(dayLiveValidMinutes, 300);
+        const rawSurplusMins = Math.max(0, dayLiveValidMinutes - 300);
+        // Trừ phần OT giao nhau với giờ chấm công vào phút dư trước, phần OT dư còn lại trừ tiếp vào giờ chính thức
+        const otDeductFromSurplus = Math.min(rawSurplusMins, dayOverlapOtMinutes);
+        daySurplusMins = rawSurplusMins - otDeductFromSurplus;
+        const otExcess = Math.max(0, dayOverlapOtMinutes - rawSurplusMins);
+        dayWorkedMins = Math.max(0, rawOfficialMins - otExcess);
+        dayRawSurplusMins = rawSurplusMins;
       } else if (checkOutIso && checkInIso && dayStatus !== 'MISSING_CHECKOUT') {
         const diff = Math.floor((new Date(checkOutIso).getTime() - new Date(checkInIso).getTime()) / 60000);
         if (diff > 0 && diff <= 16 * 60) {
@@ -1963,6 +2000,8 @@ export class AttendanceService {
         }
       }
       totalWorkedMinutes += dayWorkedMins;
+      totalSurplusMinutes += daySurplusMins;
+      totalRawSurplusMinutes += dayRawSurplusMins;
 
       dailyRecords.push({
         date: dStr,
@@ -1974,7 +2013,12 @@ export class AttendanceService {
         shiftName: record?.shiftAssignment?.shift?.name || (isSunday ? 'Ngày nghỉ' : 'Ca hành chính'),
         lateMinutes: record?.lateMinutes || 0,
         otHours: Number(dayOtHours.toFixed(1)),
+        otMinutes: dayOtMinutes,
+        otDeductMinutes: dayOverlapOtMinutes,
         workedHours: Number((dayWorkedMins / 60).toFixed(1)),
+        workedMinutes: dayWorkedMins,
+        surplusMinutes: daySurplusMins,
+        rawSurplusMinutes: dayRawSurplusMins,
         leaveTitle: dayLeave ? dayLeave.leaveType.name : null,
         notes: dayNotes,
       });
@@ -2018,10 +2062,15 @@ export class AttendanceService {
       finalOfficialImageUrl,
       paidLeaveDays,
       unpaidLeaveDays,
+      isLiveDepartment,
+      totalWorkedMinutes,
       totalWorkedHours: Number((totalWorkedMinutes / 60).toFixed(1)),
+      totalSurplusMinutes,
+      totalRawSurplusMinutes,
       totalLateMinutes,
       totalEarlyMinutes,
       otHours,
+      totalOtMinutes,
       departmentOtMultiplier,
       dailyRecords,
     };

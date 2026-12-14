@@ -487,8 +487,11 @@ export class AttendanceReportService {
 
         const isPastDate = currDate.isBefore(moment().tz('Asia/Ho_Chi_Minh'), 'day');
 
+        let liveOverlapOtMins = 0;
+
         if (isLiveDepartment) {
           // QUY TẮC PHÒNG LIVE:
+          const validLiveIntervals: Array<{ startMs: number; endMs: number }> = [];
           if (dayRecords.length > 0) {
             checkIn = dayRecords[0]?.checkInAt ? moment(dayRecords[0].checkInAt).tz('Asia/Ho_Chi_Minh') : null;
             
@@ -505,9 +508,12 @@ export class AttendanceReportService {
               checkOut = moment(lastOut.checkOutAt).tz('Asia/Ho_Chi_Minh');
               for (const r of validRecordsWithOut) {
                 const diff = moment(r.checkOutAt).diff(moment(r.checkInAt), 'minutes');
-                if (diff > 0 && diff <= 16 * 60) totalMinutes += diff;
+                if (diff > 0 && diff <= 16 * 60 && r.checkOutAt) {
+                  totalMinutes += diff;
+                  validLiveIntervals.push({ startMs: r.checkInAt.getTime(), endMs: r.checkOutAt.getTime() });
+                }
               }
-              // Quy định phòng Live: đủ 4 tiếng 55 phút (295 phút) mới được tính đủ 1 công
+              // Quy định phòng Live: đủ 4h55p (295 phút) tính 1 công; dưới 4h55p là 0 công
               attendance = totalMinutes >= 295 ? 1 : 0;
             } else if (isApprovedAdjustment) {
               // Quên check-out có giải trình duyệt -> Lấy theo giờ giải trình
@@ -515,6 +521,9 @@ export class AttendanceReportService {
               if (!checkIn && adjInTime) checkIn = adjInTime;
               if (checkIn && checkOut) {
                 totalMinutes = Math.max(0, checkOut.diff(checkIn, 'minutes'));
+                if (totalMinutes > 0) {
+                  validLiveIntervals.push({ startMs: checkIn.valueOf(), endMs: checkOut.valueOf() });
+                }
               }
               if (totalMinutes === 0) totalMinutes = 480;
               attendance = totalMinutes >= 295 ? 1 : 0;
@@ -558,12 +567,26 @@ export class AttendanceReportService {
           }
 
           // 4. OT phòng Live: Ưu tiên OtReport đã duyệt, nếu không có OtReport thì dùng otRequest (đơn làm thêm tiêu chuẩn)
+          const calcReportOverlap = (otStartMs: number, otEndMs: number, capMins: number) => {
+            if (validLiveIntervals.length === 0 || otEndMs <= otStartMs) return 0;
+            let overlap = 0;
+            for (const iv of validLiveIntervals) {
+              const s = Math.max(iv.startMs, otStartMs);
+              const e = Math.min(iv.endMs, otEndMs);
+              if (e > s) overlap += Math.floor((e - s) / 60000);
+            }
+            return Math.min(overlap, capMins);
+          };
+
           const liveMins = (liveOt && liveOt.validOtMinutes > 0)
             ? liveOt.validOtMinutes
             : (liveOt && liveOt.startTime && liveOt.endTime ? Math.max(0, moment(liveOt.endTime).diff(moment(liveOt.startTime), 'minutes')) : 0);
 
           if (liveOt && liveMins > 0) {
             otMins = liveMins;
+            liveOverlapOtMins = (liveOt.startTime && liveOt.endTime)
+              ? calcReportOverlap(moment(liveOt.startTime).valueOf(), moment(liveOt.endTime).valueOf(), liveMins)
+              : liveMins;
             const pct = liveOt.approvedPercent || liveOt.proposedPercent || 100;
             if (pct === 100) ot100 = liveMins;
             else if (pct === 150) ot150 = liveMins;
@@ -573,6 +596,9 @@ export class AttendanceReportService {
             const approvedMinutes = Number(otRequest.validOtMinutes) || (otRequest.startAt && otRequest.endAt ? Math.max(0, moment(otRequest.endAt).diff(moment(otRequest.startAt), 'minutes')) : 0);
             if (approvedMinutes > 0) {
               otMins = approvedMinutes;
+              liveOverlapOtMins = (otRequest.startAt && otRequest.endAt)
+                ? calcReportOverlap(moment(otRequest.startAt).valueOf(), moment(otRequest.endAt).valueOf(), approvedMinutes)
+                : approvedMinutes;
               const pct = Number(otRequest.proposedPercent) || 100;
               if (pct === 100) ot100 = approvedMinutes;
               else if (pct === 150) ot150 = approvedMinutes;
@@ -1215,6 +1241,28 @@ export class AttendanceReportService {
           ot150 = 0;
           ot200 = 0;
         }
+        let officialTotalMinutes = totalMinutes;
+        let surplusMinutes = 0;
+        let rawSurplusMinutes = 0;
+        if (isLiveDepartment && !isMissCheckout && !businessTrip && totalMinutes > 0) {
+          const rawOfficialMins = Math.min(totalMinutes, 300);
+          rawSurplusMinutes = Math.max(0, totalMinutes - 300);
+          const approvedOtForDeduct = Math.min(ot100 + ot150 + ot200, liveOverlapOtMins);
+          const otDeductFromSurplus = Math.min(rawSurplusMinutes, approvedOtForDeduct);
+          surplusMinutes = rawSurplusMinutes - otDeductFromSurplus;
+          const otExcess = Math.max(0, approvedOtForDeduct - rawSurplusMinutes);
+          officialTotalMinutes = Math.max(0, rawOfficialMins - otExcess);
+
+          // Đánh giá lại công ngày Live theo giờ chính thức sau khi trừ OT (chỉ áp dụng ngày đi làm thường, không phải nghỉ phép/làm bù)
+          if (dayRecords.length > 0 && !isDailyLeave && !approvedCompForTarget && !approvedCompForCompDate) {
+            attendance = officialTotalMinutes >= 295 ? 1 : 0;
+            if (officialTotalMinutes < 295 && totalMinutes >= 295) {
+              const h = Math.floor(officialTotalMinutes / 60);
+              const m = officialTotalMinutes % 60;
+              noteParts.push(`Sau trừ OT còn ${h}h${String(m).padStart(2, '0')}p (< 4h55p) - 0 công`);
+            }
+          }
+        }
         const rowNotes = noteParts.join(' | ');
 
         const empTypeLabel = user.profile?.employmentType === 'PART_TIME' ? 'Part-time' : 'Full-time';
@@ -1231,7 +1279,9 @@ export class AttendanceReportService {
           checkIn: isDailyLeave ? '' : checkInDisplay,
           checkOut: isDailyLeave ? '' : checkOutDisplay,
           attendance: (dayRecords.length > 0 || businessTrip || isDailyLeave || Boolean(approvedAdjDay)) ? attendance : 0,
-          totalHours: formatHrs(totalMinutes),
+          totalHours: formatHrs(officialTotalMinutes),
+          surplusMinutes,
+          rawSurplusMinutes,
           overtime100: formatHrs(ot100),
           overtime150: formatHrs(ot150 + ot200),
           overtime200: formatHrs(ot200),
@@ -1245,7 +1295,8 @@ export class AttendanceReportService {
           notes: rowNotes,
           
           // Raw values for summary
-          _rawTotalHours: isMissCheckout ? 0 : totalMinutes,
+          _rawTotalHours: isMissCheckout ? 0 : officialTotalMinutes,
+          _rawSurplusMinutes: isMissCheckout ? 0 : surplusMinutes,
           _rawOt100: ot100,
           _rawOt150: ot150,
           _rawOt200: ot200,
