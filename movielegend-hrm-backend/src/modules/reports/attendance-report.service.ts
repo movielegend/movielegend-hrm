@@ -513,8 +513,8 @@ export class AttendanceReportService {
                   validLiveIntervals.push({ startMs: r.checkInAt.getTime(), endMs: r.checkOutAt.getTime() });
                 }
               }
-              // Quy định phòng Live: đủ 4h55p (295 phút) tính 1 công; riêng ngày 2026-12-14 đóng tạm điều kiện này
-              attendance = (dateStr === '2026-12-14' || totalMinutes >= 295) ? 1 : 0;
+              // Quy định phòng Live: đủ 4h50p (290 phút) tính 1 công; riêng ngày 2026-12-14 đóng tạm điều kiện này
+              attendance = (dateStr === '2026-12-14' || totalMinutes >= 290) ? 1 : 0;
             } else if (isApprovedAdjustment) {
               // Quên check-out có giải trình duyệt -> Lấy theo giờ giải trình
               checkOut = adjOutTime || null;
@@ -526,7 +526,7 @@ export class AttendanceReportService {
                 }
               }
               if (totalMinutes === 0) totalMinutes = 480;
-              attendance = (dateStr === '2026-12-14' || totalMinutes >= 295) ? 1 : 0;
+              attendance = (dateStr === '2026-12-14' || totalMinutes >= 290) ? 1 : 0;
             } else if (isPastDate) {
               // Quên check-out không có giải trình duyệt -> Miss checkout: 0 công, 0 giờ
               isMissCheckout = true;
@@ -534,7 +534,7 @@ export class AttendanceReportService {
               attendance = 0;
               totalMinutes = 0;
             } else {
-              // Hôm nay, ca đang diễn ra (chưa check-out -> chưa đủ 4 tiếng 55 phút)
+              // Hôm nay, ca đang diễn ra (chưa check-out -> chưa đủ 4 tiếng 50 phút)
               checkOut = null;
               attendance = 0;
               totalMinutes = 0;
@@ -1060,13 +1060,13 @@ export class AttendanceReportService {
           dayRecords.length > 0 &&
           !isMissCheckout &&
           checkOut &&
-          totalMinutes < 295 &&
+          totalMinutes < 290 &&
           !isDailyLeave &&
           !businessTrip
         ) {
           const h = Math.floor(totalMinutes / 60);
           const m = totalMinutes % 60;
-          noteParts.push(`Chưa đủ 4h55p ca Live (${h}h${String(m).padStart(2, '0')}p / 4h55p) - 0 công`);
+          noteParts.push(`Chưa đủ 4h50p ca Live (${h}h${String(m).padStart(2, '0')}p / 4h50p) - 0 công`);
         }
         const hasLiveOtForDay = Boolean(isLiveDepartment && liveOt && liveValidMins > 0);
         if (otMins > 0 && otRequest && !hasLiveOtForDay) {
@@ -1259,11 +1259,11 @@ export class AttendanceReportService {
             if (dateStr === '2026-12-14') {
               attendance = 1;
             } else {
-              attendance = officialTotalMinutes >= 295 ? 1 : 0;
-              if (officialTotalMinutes < 295 && totalMinutes >= 295) {
+              attendance = officialTotalMinutes >= 290 ? 1 : 0;
+              if (officialTotalMinutes < 290 && totalMinutes >= 290) {
                 const h = Math.floor(officialTotalMinutes / 60);
                 const m = officialTotalMinutes % 60;
-                noteParts.push(`Sau trừ OT còn ${h}h${String(m).padStart(2, '0')}p (< 4h55p) - 0 công`);
+                noteParts.push(`Sau trừ OT còn ${h}h${String(m).padStart(2, '0')}p (< 4h50p) - 0 công`);
               }
             }
           }

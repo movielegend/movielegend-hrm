@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { fetchNewsfeed, fetchNewsfeedPost, createPost, likePost, commentPost, reactComment, deletePost, fetchPendingPosts, approvePost } from '../api/newsfeed.api';
+import { fetchNewsfeed, fetchNewsfeedPost, createPost, updatePost, likePost, commentPost, reactComment, deletePost, fetchPendingPosts, approvePost } from '../api/newsfeed.api';
 import { newsfeedKeys } from '../constants/queryKeys';
 
 export function useNewsfeedPosts(departmentId?: string) {
@@ -41,6 +41,23 @@ export function useCreatePost() {
       createPost(payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: newsfeedKeys.all });
+    },
+  });
+}
+
+export function useUpdatePost() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      postId,
+      data,
+    }: {
+      postId: string;
+      data: { title?: string; content?: string; images?: string[]; attachments?: string[] };
+    }) => updatePost(postId, data),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({ queryKey: newsfeedKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ['newsfeed', variables.postId] });
     },
   });
 }

@@ -36,6 +36,7 @@ interface AttendanceCheckpointViewProps {
   cameraTitle: string;
   confirmLabel: string;
   confirmAccentColor?: string;
+  hideClockPill?: boolean;
   onBack: () => void;
   banner?: React.ReactNode;
   location: Location.LocationObject | null;
@@ -79,6 +80,7 @@ export function AttendanceCheckpointView({
   cameraTitle,
   confirmLabel,
   confirmAccentColor,
+  hideClockPill = false,
   onBack,
   banner,
   location,
@@ -131,15 +133,19 @@ export function AttendanceCheckpointView({
           <Text style={styles.headerDate}>{date}</Text>
         </View>
 
-        <View style={styles.clockPill}>
-          <View
-            style={[
-              styles.clockDot,
-              { backgroundColor: isCheckOut ? '#E11D48' : '#22C55E' },
-            ]}
-          />
-          <Text style={styles.clockText}>{time}</Text>
-        </View>
+        {hideClockPill ? (
+          <View style={{ width: 40 }} />
+        ) : (
+          <View style={styles.clockPill}>
+            <View
+              style={[
+                styles.clockDot,
+                { backgroundColor: isCheckOut ? '#E11D48' : '#22C55E' },
+              ]}
+            />
+            <Text style={styles.clockText}>{time}</Text>
+          </View>
+        )}
       </View>
 
       <ScrollView

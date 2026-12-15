@@ -29,6 +29,30 @@ export class CreateNewsfeedPostDto {
   attachments?: string[];
 }
 
+export class UpdateNewsfeedPostDto {
+  @ApiPropertyOptional({ description: 'Nội dung bài viết' })
+  @IsOptional()
+  @IsString()
+  content?: string;
+
+  @ApiPropertyOptional({ description: 'Tiêu đề bài viết' })
+  @IsOptional()
+  @IsString()
+  title?: string;
+
+  @ApiPropertyOptional({ description: 'Danh sách URL hình ảnh' })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  images?: string[];
+
+  @ApiPropertyOptional({ description: 'Danh sách URL đính kèm' })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  attachments?: string[];
+}
+
 export class CreateCommentDto {
   @ApiProperty({ description: 'Nội dung bình luận' })
   @IsString()

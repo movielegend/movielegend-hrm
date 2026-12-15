@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
-import { CreateNewsfeedPostDto, CreateCommentDto, ApprovePostDto } from './dto/newsfeed.dto';
+import { CreateNewsfeedPostDto, UpdateNewsfeedPostDto, CreateCommentDto, ApprovePostDto } from './dto/newsfeed.dto';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '@prisma/client';
@@ -452,6 +452,99 @@ export class NewsfeedService {
     });
 
     return { success: true, reactions: currentReactions };
+  }
+
+  async updatePost(id: string, user: AuthenticatedUser, dto: UpdateNewsfeedPostDto) {
+    const post = await this.prisma.newsfeedPost.findUnique({ where: { id } });
+    if (!post) throw new NotFoundException('Post not found');
+
+    const isAdmin =
+      user.permissions.includes('admin') ||
+      user.roles.includes('ADMIN') ||
+      user.roles.includes('SYSTEM_ADMIN') ||
+      user.roles.includes('HR');
+    const isAuthor = post.authorId === user.userId;
+
+    if (!isAuthor && !isAdmin) {
+      throw new ForbiddenException('Bạn không có quyền chỉnh sửa bài viết này');
+    }
+
+    let isLeader = false;
+    let departmentLeaderId: string | null = null;
+    if (post.departmentId) {
+      const department = await this.prisma.department.findUnique({
+        where: { id: post.departmentId },
+        select: { leaderUserId: true },
+      });
+      if (department) {
+        departmentLeaderId = department.leaderUserId;
+        if (department.leaderUserId === user.userId) {
+          isLeader = true;
+        }
+      }
+    }
+
+    const canAutoApprove = isAdmin || isLeader;
+    const nextStatus = canAutoApprove ? 'APPROVED' : 'PENDING';
+
+    const updated = await this.prisma.newsfeedPost.update({
+      where: { id },
+      data: {
+        ...(dto.title !== undefined ? { title: dto.title } : {}),
+        ...(dto.content !== undefined ? { content: dto.content } : {}),
+        ...(dto.images !== undefined ? { images: dto.images } : {}),
+        ...(dto.attachments !== undefined ? { attachments: dto.attachments } : {}),
+        status: nextStatus,
+        ...(nextStatus === 'PENDING'
+          ? { rejectionReason: null }
+          : { approvedById: user.userId, approvedAt: new Date(), rejectionReason: null }),
+      },
+      include: {
+        author: {
+          select: {
+            id: true,
+            userCode: true,
+            roles: { include: { role: true } },
+            profile: { select: { fullName: true, avatarUrl: true } },
+          },
+        },
+        _count: { select: { comments: true, likes: true } },
+        likes: {
+          select: {
+            userId: true,
+            user: {
+              select: {
+                id: true,
+                profile: { select: { fullName: true, avatarUrl: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    this.realtimeEvents.emitToRoom('company', 'newsfeed:post_updated', updated);
+
+    if (nextStatus === 'PENDING' && departmentLeaderId && departmentLeaderId !== user.userId) {
+      this.realtimeEvents.emitToUser(departmentLeaderId, 'newsfeed:post_pending', updated);
+      setImmediate(async () => {
+        try {
+          const notifPayload = await this.prisma.$transaction(async (tx) => {
+            return this.notificationsService.createForUsers(tx, [departmentLeaderId!], {
+              type: NotificationType.NEWSFEED_POST_PENDING,
+              title: 'Bài đăng đã chỉnh sửa cần duyệt lại',
+              body: `${updated.author?.profile?.fullName || updated.author?.userCode || 'Nhân viên'} vừa chỉnh sửa bài viết và đang chờ duyệt lại.`,
+              metadata: { postId: updated.id },
+            });
+          });
+          if (notifPayload) this.notificationsService.emitCreated(notifPayload);
+        } catch (err) {
+          console.error('[NewsfeedService] Background edit notification error:', err);
+        }
+      });
+    }
+
+    return updated;
   }
 
   async deletePost(id: string, currentUser?: AuthenticatedUser) {

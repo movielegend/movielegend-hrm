@@ -1846,7 +1846,7 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
     <View style={{ flex: 1, backgroundColor: '#102739' }}>
       <StatusBar barStyle="light-content" backgroundColor="#102739" translucent={false} />
       <KeyboardAvoidingView
-        style={{ flex: 1 }}
+        style={{ flex: 1, backgroundColor: '#FFFFFF' }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={0}
       >
@@ -4031,16 +4031,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: 8,
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: 12,
     paddingTop: 8,
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
+    borderTopColor: '#E2E8F0',
     zIndex: 5,
     elevation: 3,
   },
   chatInput: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F1F5F9',
     borderRadius: 20,
     paddingHorizontal: 16,
     paddingTop: 10,
@@ -4049,8 +4049,6 @@ const styles = StyleSheet.create({
     color: colors.text,
     minHeight: 40,
     maxHeight: 120,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
     textAlignVertical: 'center',
   },
   chatSendBtn: {
@@ -4122,7 +4120,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   attachBtn: {
-    padding: spacing.sm,
+    width: 36,
+    height: 40,
     justifyContent: 'center',
     alignItems: 'center',
   },
