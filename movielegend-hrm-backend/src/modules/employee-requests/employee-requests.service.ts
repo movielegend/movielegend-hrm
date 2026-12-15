@@ -127,6 +127,74 @@ export class EmployeeRequestsService {
     private readonly notifications: NotificationsService,
   ) {}
 
+  private async assertMonthlyAttendanceQuota(
+    actor: AuthenticatedUser,
+    targetDateStr: string,
+    kind: 'LATE' | 'EARLY',
+  ): Promise<void> {
+    const upperRoles = new Set(['ADMIN', 'SUPER_ADMIN', 'DIRECTOR', 'CEO']);
+    const isExempt =
+      this.scope.isGlobalAdmin(actor) ||
+      this.scope.isRegionAdmin(actor) ||
+      (actor.roles || []).some((r) => upperRoles.has(r.toUpperCase()));
+    if (isExempt) return;
+
+    const MAX_REQUESTS_PER_MONTH = 5;
+    const targetMoment = moment.tz(targetDateStr, 'YYYY-MM-DD', 'Asia/Ho_Chi_Minh');
+    const targetMonthKey = targetMoment.format('YYYY-MM');
+
+    const targetRequestType =
+      kind === 'LATE' ? EmployeeRequestType.LATE_ARRIVAL : EmployeeRequestType.EARLY_LEAVE;
+    const targetExpType = kind === 'LATE' ? 'Check-in muộn' : 'Check-out sớm';
+
+    const candidateRequests = await this.prisma.employeeRequest.findMany({
+      where: {
+        userId: actor.userId,
+        type: {
+          in: [targetRequestType, EmployeeRequestType.ATTENDANCE_ADJUSTMENT],
+        },
+        status: {
+          in: [EmployeeRequestStatus.PENDING, EmployeeRequestStatus.APPROVED],
+        },
+      },
+      select: {
+        id: true,
+        type: true,
+        createdAt: true,
+        attachmentMetadata: true,
+      },
+    });
+
+    const countInMonth = candidateRequests.filter((req) => {
+      const reqMeta = (req.attachmentMetadata as Record<string, any> | null) ?? {};
+      const reqExpType = String(reqMeta.explanationType || '');
+      const matchesKind =
+        req.type === targetRequestType ||
+        reqExpType === targetExpType ||
+        reqExpType === 'Check-in muộn & Check-out sớm';
+      if (!matchesKind) return false;
+
+      const rawDate =
+        reqMeta.fromDate ||
+        reqMeta.workDate ||
+        reqMeta.rawOtDate ||
+        reqMeta.startTime ||
+        req.createdAt;
+      const reqMonthKey = moment.tz(rawDate, 'Asia/Ho_Chi_Minh').format('YYYY-MM');
+      return reqMonthKey === targetMonthKey;
+    }).length;
+
+    if (countInMonth >= MAX_REQUESTS_PER_MONTH) {
+      const errorCode =
+        kind === 'LATE' ? 'MAX_LATE_REQUESTS_PER_MONTH' : 'MAX_EARLY_REQUESTS_PER_MONTH';
+      const label = kind === 'LATE' ? 'đi muộn' : 'về sớm';
+      throw badRequest(
+        errorCode,
+        `Bạn đã đạt giới hạn tối đa ${MAX_REQUESTS_PER_MONTH} đơn xin ${label} trong tháng ${targetMoment.format('MM/YYYY')}.`,
+      );
+    }
+  }
+
   async create(dto: CreateEmployeeRequestDto, actor: AuthenticatedUser) {
     const departmentId = await this.scope.getPrimaryDepartmentId(actor.userId);
     this.assertFinancialRequest(dto);
@@ -318,8 +386,31 @@ export class EmployeeRequestsService {
     ) {
       const meta: any = dto.attachmentMetadata || {};
       const expType = meta.explanationType || '';
-      const isLateCheck = dto.type === EmployeeRequestType.LATE_ARRIVAL || expType === 'Check-in muộn';
-      const isEarlyCheck = dto.type === EmployeeRequestType.EARLY_LEAVE || expType === 'Check-out sớm';
+      const isLateCheck =
+        dto.type === EmployeeRequestType.LATE_ARRIVAL ||
+        expType === 'Check-in muộn' ||
+        expType === 'Check-in muộn & Check-out sớm';
+      const isEarlyCheck =
+        dto.type === EmployeeRequestType.EARLY_LEAVE ||
+        expType === 'Check-out sớm' ||
+        expType === 'Check-in muộn & Check-out sớm';
+
+      if (isLateCheck || isEarlyCheck) {
+        const quotaRawDate =
+          meta.fromDate ||
+          meta.workDate ||
+          meta.rawOtDate ||
+          (meta.startTime ? moment.tz(meta.startTime, 'Asia/Ho_Chi_Minh').format('YYYY-MM-DD') : '');
+        const quotaDateStr = quotaRawDate
+          ? moment.tz(quotaRawDate, 'Asia/Ho_Chi_Minh').format('YYYY-MM-DD')
+          : moment.tz('Asia/Ho_Chi_Minh').format('YYYY-MM-DD');
+        if (isLateCheck) {
+          await this.assertMonthlyAttendanceQuota(actor, quotaDateStr, 'LATE');
+        }
+        if (isEarlyCheck) {
+          await this.assertMonthlyAttendanceQuota(actor, quotaDateStr, 'EARLY');
+        }
+      }
 
       if (isLateCheck || isEarlyCheck) {
         const rawDate = meta.fromDate || meta.workDate || meta.rawOtDate || (meta.startTime ? moment.tz(meta.startTime, 'Asia/Ho_Chi_Minh').format('YYYY-MM-DD') : '');
@@ -399,6 +490,13 @@ export class EmployeeRequestsService {
               `Giờ vào thực tế (${timeStr}) phải trước giờ kết thúc ca (${shift.endTime}). Giờ vào thực tế phải nằm trong khung giờ ca làm việc.`,
             );
           }
+          const lateMinutes = timeNorm - shiftStartMins;
+          if (lateMinutes > 30) {
+            throw badRequest(
+              'MAX_LATE_MINUTES_EXCEEDED',
+              `Thời gian xin đi muộn tối đa là 30 phút so với giờ bắt đầu ca (${shift.startTime}). Hiện tại bạn đang đăng ký muộn ${lateMinutes} phút.`,
+            );
+          }
         }
 
         if (isEarlyCheck) {
@@ -423,6 +521,13 @@ export class EmployeeRequestsService {
             throw badRequest(
               'INVALID_EARLY_TIME',
               `Giờ ra thực tế (${timeStr}) phải trước giờ kết thúc ca (${shift.endTime}). Bạn về đúng hoặc sau giờ kết thúc ca nên không phải về sớm.`,
+            );
+          }
+          const earlyMinutes = shiftEndNorm - timeNorm;
+          if (earlyMinutes > 30) {
+            throw badRequest(
+              'MAX_EARLY_MINUTES_EXCEEDED',
+              `Thời gian xin về sớm tối đa là 30 phút so với giờ kết thúc ca (${shift.endTime}). Hiện tại bạn đang đăng ký về sớm ${earlyMinutes} phút.`,
             );
           }
         }
