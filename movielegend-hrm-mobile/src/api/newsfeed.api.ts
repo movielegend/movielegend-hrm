@@ -85,6 +85,14 @@ export async function createPost(data: { title: string; content: string; departm
   return unwrapData(response);
 }
 
+export async function updatePost(
+  postId: string,
+  data: { title?: string; content?: string; images?: string[]; attachments?: string[] },
+) {
+  const response = await apiClient.patch<ApiResponse<NewsfeedPost>>(`/newsfeed/${postId}`, data);
+  return unwrapData(response);
+}
+
 export async function likePost(postId: string) {
   const response = await apiClient.post<ApiResponse<any>>(`/newsfeed/${postId}/like`);
   return unwrapData(response);

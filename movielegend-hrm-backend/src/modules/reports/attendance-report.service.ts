@@ -507,8 +507,8 @@ export class AttendanceReportService {
                 const diff = moment(r.checkOutAt).diff(moment(r.checkInAt), 'minutes');
                 if (diff > 0 && diff <= 16 * 60) totalMinutes += diff;
               }
-              // Quy định phòng Live: đủ 4 tiếng 55 phút (295 phút) mới được tính đủ 1 công
-              attendance = totalMinutes >= 295 ? 1 : 0;
+              // Quy định phòng Live: đủ 4 tiếng 50 phút (290 phút) mới được tính đủ 1 công
+              attendance = totalMinutes >= 290 ? 1 : 0;
             } else if (isApprovedAdjustment) {
               // Quên check-out có giải trình duyệt -> Lấy theo giờ giải trình
               checkOut = adjOutTime || null;
@@ -517,7 +517,7 @@ export class AttendanceReportService {
                 totalMinutes = Math.max(0, checkOut.diff(checkIn, 'minutes'));
               }
               if (totalMinutes === 0) totalMinutes = 480;
-              attendance = totalMinutes >= 295 ? 1 : 0;
+              attendance = totalMinutes >= 290 ? 1 : 0;
             } else if (isPastDate) {
               // Quên check-out không có giải trình duyệt -> Miss checkout: 0 công, 0 giờ
               isMissCheckout = true;
@@ -1033,13 +1033,13 @@ export class AttendanceReportService {
           dayRecords.length > 0 &&
           !isMissCheckout &&
           checkOut &&
-          totalMinutes < 295 &&
+          totalMinutes < 290 &&
           !isDailyLeave &&
           !businessTrip
         ) {
           const h = Math.floor(totalMinutes / 60);
           const m = totalMinutes % 60;
-          noteParts.push(`Chưa đủ 4h55p ca Live (${h}h${String(m).padStart(2, '0')}p / 4h55p) - 0 công`);
+          noteParts.push(`Chưa đủ 4h50p ca Live (${h}h${String(m).padStart(2, '0')}p / 4h50p) - 0 công`);
         }
         const hasLiveOtForDay = Boolean(isLiveDepartment && liveOt && liveValidMins > 0);
         if (otMins > 0 && otRequest && !hasLiveOtForDay) {

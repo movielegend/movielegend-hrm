@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -25,7 +27,7 @@ import { useNetworkQuality } from '../../hooks/useNetworkQuality';
 import { colors } from '../../theme/colors';
 import { AttendanceCheckpointView } from './components/AttendanceCheckpointView';
 
-const LIVE_MIN_SHIFT_MINUTES = 4 * 60 + 55; // 295 phút (4 giờ 55 phút)
+const LIVE_MIN_SHIFT_MINUTES = 4 * 60 + 50; // 290 phút (4 giờ 50 phút)
 
 function formatWorkedDuration(totalMinutes: number): string {
   const hours = Math.floor(totalMinutes / 60);
@@ -54,11 +56,12 @@ export function CheckOutScreen() {
   const [isCameraVisible, setCameraVisible] = useState(false);
   const [isRefreshingLocation, setIsRefreshingLocation] = useState(false);
 
-  const [isEarlyReasonModalVisible, setEarlyReasonModalVisible] = useState(false);
+  const [isLiveModalVisible, setLiveModalVisible] = useState(false);
   const [earlyReason, setEarlyReason] = useState('');
   const [earlyReasonError, setEarlyReasonError] = useState<string | null>(null);
   const [workedMinutesSnapshot, setWorkedMinutesSnapshot] = useState<number | null>(null);
   const earlyReasonRef = useRef('');
+  const isLiveDepartment = Boolean((currentAttendance as any)?.isLiveDepartment);
 
   const fetchLocation = async (showFeedback = false) => {
     setIsRefreshingLocation(true);
@@ -109,13 +112,12 @@ export function CheckOutScreen() {
       return;
     }
 
-    const isLiveDepartment = Boolean((currentAttendance as any)?.isLiveDepartment);
     const workedMinutes = getWorkedMinutes();
 
     if (isLiveDepartment && workedMinutes !== null && workedMinutes < LIVE_MIN_SHIFT_MINUTES) {
       setWorkedMinutesSnapshot(workedMinutes);
       setEarlyReasonError(null);
-      setEarlyReasonModalVisible(true);
+      setLiveModalVisible(true);
       return;
     }
 
@@ -123,15 +125,22 @@ export function CheckOutScreen() {
     setCameraVisible(true);
   };
 
-  const handleSubmitEarlyReason = () => {
+  const closeLiveModal = () => {
+    Keyboard.dismiss();
+    setEarlyReasonError(null);
+    setLiveModalVisible(false);
+  };
+
+  const handleSubmitLiveCheckoutForm = () => {
     const trimmed = earlyReason.trim();
     if (!trimmed) {
       setEarlyReasonError('Vui lòng nhập lý do ra ca sớm trước khi check-out.');
       return;
     }
+    Keyboard.dismiss();
     earlyReasonRef.current = trimmed;
     setEarlyReasonError(null);
-    setEarlyReasonModalVisible(false);
+    setLiveModalVisible(false);
     setCameraVisible(true);
   };
 
@@ -166,8 +175,8 @@ export function CheckOutScreen() {
       if (errorCode === 'EARLY_CHECKOUT_REASON_REQUIRED') {
         setCameraVisible(false);
         setWorkedMinutesSnapshot(getWorkedMinutes());
-        setEarlyReasonError(null);
-        setEarlyReasonModalVisible(true);
+        setEarlyReasonError('Vui lòng nhập lý do ra ca sớm trước khi check-out.');
+        setLiveModalVisible(true);
         return;
       }
 
@@ -200,6 +209,8 @@ export function CheckOutScreen() {
         title="Ra ca"
         cameraTitle="Xác thực khuôn mặt ra ca"
         confirmLabel="Xác nhận ra ca"
+        confirmAccentColor={isLiveDepartment ? '#102739' : undefined}
+        hideClockPill={isLiveDepartment}
         onBack={() => router.back()}
         location={location}
         locationError={locationError}
@@ -227,65 +238,85 @@ export function CheckOutScreen() {
         onWeakNetworkCancel={() => setWeakNetworkModalVisible(false)}
       />
 
-      {/* Early Checkout Reason Modal (Phòng Live < 4h55p) */}
+      {/* Modal nhập lý do ra ca sớm cho phòng Live (< 4h50p) */}
       <Modal
-        visible={isEarlyReasonModalVisible}
+        visible={isLiveModalVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => setEarlyReasonModalVisible(false)}
+        onRequestClose={closeLiveModal}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalBackdrop}
+          style={styles.modalKav}
         >
-          <View style={styles.modalCard}>
-            <View style={styles.modalIconWrap}>
-              <MaterialCommunityIcons name="clock-alert-outline" size={28} color="#D97706" />
-            </View>
-
-            <Text style={styles.modalTitle}>Nhập lý do ra ca sớm</Text>
-            <Text style={styles.modalDesc}>
-              Ca phòng Live yêu cầu tối thiểu 4 giờ 55 phút.
-              {workedMinutesSnapshot !== null
-                ? ` Hiện tại bạn mới làm được ${formatWorkedDuration(workedMinutesSnapshot)}.`
-                : ' Bạn chưa làm đủ thời gian quy định.'}
-            </Text>
-
-            <TextInput
-              style={[styles.reasonInput, earlyReasonError && styles.reasonInputError]}
-              placeholder="Nhập lý do ra ca sớm..."
-              placeholderTextColor="#94A3B8"
-              multiline
-              numberOfLines={3}
-              textAlignVertical="top"
-              value={earlyReason}
-              onChangeText={(text) => {
-                setEarlyReason(text);
-                if (earlyReasonError && text.trim()) setEarlyReasonError(null);
-              }}
-              autoFocus
-            />
-
-            {earlyReasonError && (
-              <Text style={styles.errorText}>{earlyReasonError}</Text>
-            )}
-
-            <View style={styles.modalActions}>
+          <Pressable style={styles.modalBackdrop} onPress={closeLiveModal}>
+            <Pressable style={styles.modalCard} onPress={Keyboard.dismiss}>
               <Pressable
-                style={({ pressed }) => [styles.cancelBtn, pressed && styles.btnPressed]}
-                onPress={() => setEarlyReasonModalVisible(false)}
+                style={styles.modalCloseBtn}
+                hitSlop={10}
+                onPress={closeLiveModal}
               >
-                <Text style={styles.cancelBtnText}>Hủy</Text>
+                <MaterialCommunityIcons name="close" size={20} color="#64748B" />
               </Pressable>
 
-              <Pressable
-                style={({ pressed }) => [styles.submitBtn, pressed && styles.btnPressed]}
-                onPress={handleSubmitEarlyReason}
-              >
-                <Text style={styles.submitBtnText}>Tiếp tục ra ca</Text>
-              </Pressable>
-            </View>
-          </View>
+              <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                <View style={[styles.modalIconWrap, { backgroundColor: '#FEF3C7' }]}>
+                  <MaterialCommunityIcons name="clock-alert-outline" size={28} color="#D97706" />
+                </View>
+                <Text style={styles.modalTitle}>Ra ca sớm</Text>
+                <Text style={styles.modalDesc}>
+                  Ca phòng Live yêu cầu tối thiểu 4 giờ 50 phút.
+                  {workedMinutesSnapshot !== null ? (
+                    <>
+                      {' '}
+                      Hiện tại bạn mới làm được{' '}
+                      <Text style={{ fontWeight: '700', color: '#B45309' }}>
+                        {formatWorkedDuration(workedMinutesSnapshot)}
+                      </Text>
+                      .
+                    </>
+                  ) : null}{' '}
+                  Vui lòng nhập lý do ra ca sớm để tiếp tục xác thực khuôn mặt.
+                </Text>
+
+                <Text style={styles.fieldLabel}>Lý do ra ca sớm *</Text>
+                <TextInput
+                  style={[styles.reasonInput, earlyReasonError && styles.reasonInputError]}
+                  placeholder="Nhập lý do ra ca sớm..."
+                  placeholderTextColor="#94A3B8"
+                  multiline
+                  numberOfLines={3}
+                  textAlignVertical="top"
+                  value={earlyReason}
+                  onChangeText={(text) => {
+                    setEarlyReason(text);
+                    if (earlyReasonError && text.trim()) setEarlyReasonError(null);
+                  }}
+                />
+                {earlyReasonError && <Text style={styles.errorText}>{earlyReasonError}</Text>}
+
+                <View style={styles.modalActions}>
+                  <Pressable
+                    style={({ pressed }) => [styles.cancelBtn, pressed && styles.btnPressed]}
+                    onPress={closeLiveModal}
+                  >
+                    <Text style={styles.cancelBtnText}>Hủy</Text>
+                  </Pressable>
+
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.submitBtn,
+                      { backgroundColor: '#102739' },
+                      pressed && styles.btnPressed,
+                    ]}
+                    onPress={handleSubmitLiveCheckoutForm}
+                  >
+                    <Text style={styles.submitBtnText}>Xác thực khuôn mặt</Text>
+                  </Pressable>
+                </View>
+              </ScrollView>
+            </Pressable>
+          </Pressable>
         </KeyboardAvoidingView>
       </Modal>
     </>
@@ -293,6 +324,9 @@ export function CheckOutScreen() {
 }
 
 const styles = StyleSheet.create({
+  modalKav: {
+    flex: 1,
+  },
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(7, 15, 24, 0.65)',
@@ -303,11 +337,31 @@ const styles = StyleSheet.create({
   modalCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 20,
-    padding: 22,
+    padding: 20,
     width: '100%',
-    maxWidth: 380,
+    maxWidth: 400,
+    maxHeight: '85%',
     borderWidth: 1,
     borderColor: '#E2E8F0',
+    position: 'relative',
+  },
+  modalCloseBtn: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    zIndex: 10,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#F1F5F9',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  fieldLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#334155',
+    marginBottom: 6,
   },
   modalIconWrap: {
     width: 52,

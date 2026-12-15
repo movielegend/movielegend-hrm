@@ -467,13 +467,15 @@ export class AttendanceService {
 
     const workedMinutes = this.minutesBetween(record.checkInAt, now);
     const earlyCheckoutReason = dto.earlyCheckoutReason?.trim();
-    const LIVE_MIN_SHIFT_MINUTES = 4 * 60 + 55; // 295 phút (4 giờ 55 phút)
+    const LIVE_MIN_SHIFT_MINUTES = 4 * 60 + 50; // 290 phút (4 giờ 50 phút)
     if (isLiveDepartment && workedMinutes < LIVE_MIN_SHIFT_MINUTES && !earlyCheckoutReason) {
       throw badRequest(
         'EARLY_CHECKOUT_REASON_REQUIRED',
-        'Nhân sự phòng Live làm chưa đủ 4 giờ 55 phút. Vui lòng nhập lý do ra ca sớm trước khi check-out.'
+        'Nhân sự phòng Live làm chưa đủ 4 giờ 50 phút. Vui lòng nhập lý do ra ca sớm trước khi check-out.'
       );
     }
+
+    const liveProofFileIds = Array.from(new Set((dto.liveProofFileIds || []).filter(Boolean)));
 
     let photo = dto.photoFileId ? await this.validateAttendancePhoto(dto.photoFileId, actor.userId) : null;
     let faceImage = photo?.fileUrl ?? dto.faceImage;
@@ -559,6 +561,37 @@ export class AttendanceService {
         },
       });
       if (updated.count === 0) throw conflict('ALREADY_CHECKED_OUT', 'Bảng công đã checkout');
+
+      if (liveProofFileIds.length > 0) {
+        const validProofFiles = await tx.uploadedFile.findMany({
+          where: {
+            id: { in: liveProofFileIds },
+            uploadedById: actor.userId,
+            deletedAt: null,
+          },
+          select: { id: true },
+        });
+        if (validProofFiles.length !== liveProofFileIds.length) {
+          throw badRequest('ATTENDANCE_PHOTO_INVALID', 'Một hoặc nhiều ảnh minh chứng ca Live không hợp lệ.');
+        }
+
+        await tx.uploadedFile.updateMany({
+          where: {
+            id: { in: liveProofFileIds },
+            status: UploadedFileStatus.TEMPORARY,
+            uploadedById: actor.userId,
+            deletedAt: null,
+          },
+          data: { status: UploadedFileStatus.ATTACHED },
+        });
+
+        await tx.attendanceProofPhoto.createMany({
+          data: liveProofFileIds.map((fileId) => ({
+            attendanceRecordId: record.id,
+            fileId,
+          })),
+        });
+      }
 
       // Tự động dọn dẹp các ca cũ của ngày trước bị quên check-out -> gán MISSING và GIỮ NGUYÊN checkOutAt: null
       await tx.attendanceRecord.updateMany({
@@ -1223,8 +1256,22 @@ export class AttendanceService {
   private attendanceInclude() {
     return {
       verifications: true,
+      department: {
+        select: { id: true, name: true, code: true },
+      },
       photoFile: {
         select: { id: true, fileUrl: true, mimeType: true, size: true },
+      },
+      checkOutPhotoFile: {
+        select: { id: true, fileUrl: true, mimeType: true, size: true },
+      },
+      liveProofPhotos: {
+        include: {
+          file: {
+            select: { id: true, fileUrl: true, mimeType: true, size: true },
+          },
+        },
+        orderBy: { createdAt: 'asc' as const },
       },
       adjustments: {
         select: {
@@ -1412,8 +1459,10 @@ export class AttendanceService {
       checkOutAt: record.checkOutAt,
       status: record.status,
       notes: record.notes,
+      department: (record as any).department ?? null,
       shiftAssignment: record.shiftAssignment,
       photo: record.photoFile ? { fileId: record.photoFile.id, fileUrl: record.photoFile.fileUrl } : null,
+      liveProofPhotos: (record as any).liveProofPhotos ?? [],
       user: (record as any).user,
     };
   }
@@ -1871,13 +1920,13 @@ export class AttendanceService {
           dayNotes = 'Quên check-out (0 công)';
         } else if (hasValidRecordCheckOut) {
           if (isLiveDepartment) {
-            // Phòng Live: đủ 4 tiếng 55 phút (295 phút) mới tính đủ 1 công
-            if (dayLiveValidMinutes >= 295) {
+            // Phòng Live: đủ 4 tiếng 50 phút (290 phút) mới tính đủ 1 công
+            if (dayLiveValidMinutes >= 290) {
               actualWorkingDays += 1;
             } else {
               const h = Math.floor(dayLiveValidMinutes / 60);
               const m = dayLiveValidMinutes % 60;
-              const liveNote = `Chưa đủ 4h55p ca Live (${h}h${String(m).padStart(2, '0')}p / 4h55p - 0 công)`;
+              const liveNote = `Chưa đủ 4h50p ca Live (${h}h${String(m).padStart(2, '0')}p / 4h50p - 0 công)`;
               dayNotes = dayNotes ? `${dayNotes} | ${liveNote}` : liveNote;
             }
           } else {

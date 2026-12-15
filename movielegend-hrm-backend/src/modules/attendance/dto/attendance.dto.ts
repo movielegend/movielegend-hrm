@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsDateString, IsEnum, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, Min, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsEnum, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, Min, MinLength } from 'class-validator';
 import { AttendanceStatus } from '@prisma/client';
 
 export class AttendanceQueryDto {
@@ -295,11 +295,20 @@ export class CheckOutDto {
   accuracy?: number;
 
   @ApiPropertyOptional({
-    description: 'Lý do ra ca sớm (bắt buộc với nhân sự phòng Live khi làm < 4h55p).',
+    description: 'Lý do ra ca sớm (bắt buộc với nhân sự phòng Live khi làm < 4h50p).',
   })
   @IsOptional()
   @IsString()
   earlyCheckoutReason?: string;
+
+  @ApiPropertyOptional({
+    description: 'Danh sách ID ảnh minh chứng ca Live (bắt đầu & kết thúc ca Live) khi check-out.',
+    type: [String],
+  })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  liveProofFileIds?: string[];
 }
 
 export class CreateAttendanceAdjustmentDto {
