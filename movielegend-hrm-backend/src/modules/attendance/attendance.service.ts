@@ -990,12 +990,37 @@ export class AttendanceService {
             checkOutAt: adjustment.attendanceRecord.checkOutAt,
           }
         : null;
-      if (adjustment.attendanceRecordId) {
+      if (adjustment.attendanceRecordId && adjustment.attendanceRecord) {
+        const existingRec = adjustment.attendanceRecord;
+        const reqIn = adjustment.requestedCheckInAt;
+        const reqOut = adjustment.requestedCheckOutAt;
+        const shouldMoveTapToCheckOut = Boolean(
+          reqIn &&
+          !reqOut &&
+          !existingRec.checkOutAt &&
+          existingRec.checkInAt &&
+          existingRec.checkInAt.getTime() - reqIn.getTime() >= 2 * 60 * 60 * 1000
+        );
+        const willHaveCheckOut = Boolean(reqOut || existingRec.checkOutAt || shouldMoveTapToCheckOut);
         await tx.attendanceRecord.update({
           where: { id: adjustment.attendanceRecordId },
           data: {
-            checkInAt: adjustment.requestedCheckInAt ?? undefined,
-            checkOutAt: adjustment.requestedCheckOutAt ?? undefined,
+            checkInAt: reqIn ?? undefined,
+            checkOutAt: reqOut ?? (shouldMoveTapToCheckOut ? existingRec.checkInAt : undefined),
+            ...(reqIn ? {
+              lateMinutes: 0,
+              latePenaltyLevel: null,
+              latePenaltyAmount: null,
+              latePenaltyWorkDays: null,
+              isUnplannedOt: false,
+            } : {}),
+            ...(shouldMoveTapToCheckOut ? {
+              checkOutPhotoFileId: existingRec.checkOutPhotoFileId ?? existingRec.photoFileId,
+              checkOutLatitude: existingRec.checkOutLatitude ?? existingRec.checkInLatitude,
+              checkOutLongitude: existingRec.checkOutLongitude ?? existingRec.checkInLongitude,
+              checkOutIp: existingRec.checkOutIp ?? existingRec.checkInIp,
+            } : {}),
+            ...(willHaveCheckOut ? { status: AttendanceStatus.ADJUSTED, notes: null } : {}),
           },
         });
       }

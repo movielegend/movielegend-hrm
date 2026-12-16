@@ -1093,6 +1093,8 @@ export class EmployeeRequestsService {
           let targetRecordId = meta?.attendanceRecordId || request.referenceId;
           const reqCheckIn = meta?.requestedCheckInAt ? new Date(meta.requestedCheckInAt) : null;
           const reqCheckOut = meta?.requestedCheckOutAt ? new Date(meta.requestedCheckOutAt) : null;
+          const expType = String(meta?.explanationType || '');
+          const isForgotCheckInOnly = Boolean(reqCheckIn && !reqCheckOut && (expType === 'Quên Check-in' || !expType));
 
           if (!targetRecordId) {
             const rawDate = meta?.fromDate || meta?.requestedCheckOutAt || meta?.requestedCheckInAt;
@@ -1114,20 +1116,49 @@ export class EmployeeRequestsService {
 
           if (targetRecordId) {
             const existingRec = await tx.attendanceRecord.findUnique({ where: { id: targetRecordId } });
-            let cleanNotes = existingRec?.notes || null;
-            if (cleanNotes && (cleanNotes.includes('quên check-out') || cleanNotes.includes('đóng ca'))) {
-              cleanNotes = null;
+            if (existingRec) {
+              let cleanNotes = existingRec.notes || null;
+              if (cleanNotes && (cleanNotes.toLowerCase().includes('quên check-out') || cleanNotes.toLowerCase().includes('đóng ca'))) {
+                cleanNotes = null;
+              }
+
+              // Nếu sáng quên check-in, chiều về bấm nhầm thành check-in (không có checkOutAt) rồi làm đơn "Quên Check-in":
+              // Tự động chuyển giờ bấm chiều cũ (>= 2 tiếng sau giờ vào xin bổ sung) thành giờ Check-out.
+              const MIN_TAP_AS_CHECKOUT_GAP_MS = 2 * 60 * 60 * 1000;
+              const recordedTapAt = existingRec.checkInAt;
+              const shouldMoveTapToCheckOut = Boolean(
+                isForgotCheckInOnly &&
+                reqCheckIn &&
+                !existingRec.checkOutAt &&
+                recordedTapAt &&
+                recordedTapAt.getTime() - reqCheckIn.getTime() >= MIN_TAP_AS_CHECKOUT_GAP_MS
+              );
+
+              const willHaveCheckOut = Boolean(reqCheckOut || existingRec.checkOutAt || shouldMoveTapToCheckOut);
+              await tx.attendanceRecord.update({
+                where: { id: targetRecordId },
+                data: {
+                  ...(reqCheckIn ? {
+                    checkInAt: reqCheckIn,
+                    lateMinutes: 0,
+                    latePenaltyLevel: null,
+                    latePenaltyAmount: null,
+                    latePenaltyWorkDays: null,
+                    isUnplannedOt: false,
+                  } : {}),
+                  ...(reqCheckOut ? { checkOutAt: reqCheckOut } : {}),
+                  ...(shouldMoveTapToCheckOut ? {
+                    checkOutAt: recordedTapAt,
+                    checkOutPhotoFileId: existingRec.checkOutPhotoFileId ?? existingRec.photoFileId,
+                    checkOutLatitude: existingRec.checkOutLatitude ?? existingRec.checkInLatitude,
+                    checkOutLongitude: existingRec.checkOutLongitude ?? existingRec.checkInLongitude,
+                    checkOutIp: existingRec.checkOutIp ?? existingRec.checkInIp,
+                  } : {}),
+                  notes: cleanNotes,
+                  status: willHaveCheckOut ? 'ADJUSTED' : 'CHECKED_IN',
+                },
+              }).catch(() => null);
             }
-            const willHaveCheckOut = Boolean(reqCheckOut || existingRec?.checkOutAt);
-            await tx.attendanceRecord.update({
-              where: { id: targetRecordId },
-              data: {
-                ...(reqCheckIn ? { checkInAt: reqCheckIn } : {}),
-                ...(reqCheckOut ? { checkOutAt: reqCheckOut } : {}),
-                notes: cleanNotes,
-                status: willHaveCheckOut ? 'ADJUSTED' : 'CHECKED_IN',
-              },
-            }).catch(() => null);
           }
         }
 
