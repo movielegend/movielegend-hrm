@@ -483,10 +483,27 @@ export class EmployeeRequestsService {
           }
           const lateMinutes = timeNorm - shiftStartMins;
           if (dto.type === EmployeeRequestType.LATE_ARRIVAL && lateMinutes > 30) {
-            throw badRequest(
-              'MAX_LATE_MINUTES_EXCEEDED',
-              `Thời gian xin đi muộn tối đa là 30 phút so với giờ bắt đầu ca (${shift.startTime}). Hiện tại bạn đang đăng ký muộn ${lateMinutes} phút.`,
-            );
+            const liveMembership = await this.prisma.departmentMember.findFirst({
+              where: {
+                userId: actor.userId,
+                leftAt: null,
+                department: {
+                  OR: [
+                    { name: { contains: 'live', mode: 'insensitive' } },
+                    { code: { contains: 'live', mode: 'insensitive' } },
+                  ],
+                },
+              },
+              select: { id: true },
+            });
+            const maxLateMinutes = liveMembership ? 60 : 30;
+            if (lateMinutes > maxLateMinutes) {
+              const limitLabel = liveMembership ? '60 phút (1 giờ)' : '30 phút';
+              throw badRequest(
+                'MAX_LATE_MINUTES_EXCEEDED',
+                `Thời gian xin đi muộn tối đa là ${limitLabel} so với giờ bắt đầu ca (${shift.startTime}). Hiện tại bạn đang đăng ký muộn ${lateMinutes} phút.`,
+              );
+            }
           }
         }
 
