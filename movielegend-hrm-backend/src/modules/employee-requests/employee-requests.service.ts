@@ -145,21 +145,17 @@ export class EmployeeRequestsService {
 
     const targetRequestType =
       kind === 'LATE' ? EmployeeRequestType.LATE_ARRIVAL : EmployeeRequestType.EARLY_LEAVE;
-    const targetExpType = kind === 'LATE' ? 'Check-in muộn' : 'Check-out sớm';
 
     const candidateRequests = await this.prisma.employeeRequest.findMany({
       where: {
         userId: actor.userId,
-        type: {
-          in: [targetRequestType, EmployeeRequestType.ATTENDANCE_ADJUSTMENT],
-        },
+        type: targetRequestType,
         status: {
           in: [EmployeeRequestStatus.PENDING, EmployeeRequestStatus.APPROVED],
         },
       },
       select: {
         id: true,
-        type: true,
         createdAt: true,
         attachmentMetadata: true,
       },
@@ -167,13 +163,6 @@ export class EmployeeRequestsService {
 
     const countInMonth = candidateRequests.filter((req) => {
       const reqMeta = (req.attachmentMetadata as Record<string, any> | null) ?? {};
-      const reqExpType = String(reqMeta.explanationType || '');
-      const matchesKind =
-        req.type === targetRequestType ||
-        reqExpType === targetExpType ||
-        reqExpType === 'Check-in muộn & Check-out sớm';
-      if (!matchesKind) return false;
-
       const rawDate =
         reqMeta.fromDate ||
         reqMeta.workDate ||
@@ -395,7 +384,10 @@ export class EmployeeRequestsService {
         expType === 'Check-out sớm' ||
         expType === 'Check-in muộn & Check-out sớm';
 
-      if (isLateCheck || isEarlyCheck) {
+      if (
+        dto.type === EmployeeRequestType.LATE_ARRIVAL ||
+        dto.type === EmployeeRequestType.EARLY_LEAVE
+      ) {
         const quotaRawDate =
           meta.fromDate ||
           meta.workDate ||
@@ -404,10 +396,9 @@ export class EmployeeRequestsService {
         const quotaDateStr = quotaRawDate
           ? moment.tz(quotaRawDate, 'Asia/Ho_Chi_Minh').format('YYYY-MM-DD')
           : moment.tz('Asia/Ho_Chi_Minh').format('YYYY-MM-DD');
-        if (isLateCheck) {
+        if (dto.type === EmployeeRequestType.LATE_ARRIVAL) {
           await this.assertMonthlyAttendanceQuota(actor, quotaDateStr, 'LATE');
-        }
-        if (isEarlyCheck) {
+        } else {
           await this.assertMonthlyAttendanceQuota(actor, quotaDateStr, 'EARLY');
         }
       }
@@ -491,7 +482,7 @@ export class EmployeeRequestsService {
             );
           }
           const lateMinutes = timeNorm - shiftStartMins;
-          if (lateMinutes > 30) {
+          if (dto.type === EmployeeRequestType.LATE_ARRIVAL && lateMinutes > 30) {
             throw badRequest(
               'MAX_LATE_MINUTES_EXCEEDED',
               `Thời gian xin đi muộn tối đa là 30 phút so với giờ bắt đầu ca (${shift.startTime}). Hiện tại bạn đang đăng ký muộn ${lateMinutes} phút.`,
@@ -524,7 +515,7 @@ export class EmployeeRequestsService {
             );
           }
           const earlyMinutes = shiftEndNorm - timeNorm;
-          if (earlyMinutes > 30) {
+          if (dto.type === EmployeeRequestType.EARLY_LEAVE && earlyMinutes > 30) {
             throw badRequest(
               'MAX_EARLY_MINUTES_EXCEEDED',
               `Thời gian xin về sớm tối đa là 30 phút so với giờ kết thúc ca (${shift.endTime}). Hiện tại bạn đang đăng ký về sớm ${earlyMinutes} phút.`,
