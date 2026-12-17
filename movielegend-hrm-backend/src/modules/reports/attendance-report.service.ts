@@ -3,7 +3,7 @@ import { PrismaService } from '../../database/prisma.service';
 import { DepartmentScopeService } from '../phase2-policy/department-scope.service';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import moment from 'moment-timezone';
-import { calculateCompanyLatePenalty } from '../attendance/attendance.service';
+import { calculateCompanyLatePenalty, isLiveMinExemptDate } from '../attendance/attendance.service';
 
 @Injectable()
 export class AttendanceReportService {
@@ -513,8 +513,8 @@ export class AttendanceReportService {
                   validLiveIntervals.push({ startMs: r.checkInAt.getTime(), endMs: r.checkOutAt.getTime() });
                 }
               }
-              // Quy định phòng Live: đủ 4h50p (290 phút) tính 1 công; riêng ngày 2026-12-14 đóng tạm điều kiện này
-              attendance = (dateStr === '2026-12-14' || totalMinutes >= 290) ? 1 : 0;
+              // Quy định phòng Live: đủ 4h50p (290 phút) tính 1 công; miễn tạm trong các ngày isLiveMinExemptDate
+              attendance = (isLiveMinExemptDate(dateStr) || totalMinutes >= 290) ? 1 : 0;
             } else if (isApprovedAdjustment) {
               // Quên check-out có giải trình duyệt -> Lấy theo giờ giải trình
               checkOut = adjOutTime || null;
@@ -526,7 +526,7 @@ export class AttendanceReportService {
                 }
               }
               if (totalMinutes === 0) totalMinutes = 480;
-              attendance = (dateStr === '2026-12-14' || totalMinutes >= 290) ? 1 : 0;
+              attendance = (isLiveMinExemptDate(dateStr) || totalMinutes >= 290) ? 1 : 0;
             } else if (isPastDate) {
               // Quên check-out không có giải trình duyệt -> Miss checkout: 0 công, 0 giờ
               isMissCheckout = true;
@@ -1056,7 +1056,7 @@ export class AttendanceReportService {
         }
         if (
           isLiveDepartment &&
-          dateStr !== '2026-12-14' &&
+          !isLiveMinExemptDate(dateStr) &&
           dayRecords.length > 0 &&
           !isMissCheckout &&
           checkOut &&
@@ -1254,9 +1254,9 @@ export class AttendanceReportService {
           const otExcess = Math.max(0, approvedOtForDeduct - rawSurplusMinutes);
           officialTotalMinutes = Math.max(0, rawOfficialMins - otExcess);
 
-          // Đánh giá lại công ngày Live theo giờ chính thức sau khi trừ OT (chỉ áp dụng ngày đi làm thường, không phải nghỉ phép/làm bù; miễn tạm ngày 2026-12-14)
+          // Đánh giá lại công ngày Live theo giờ chính thức sau khi trừ OT (chỉ áp dụng ngày đi làm thường, không phải nghỉ phép/làm bù; miễn tạm 14/12 và 17-20/12/2026)
           if (dayRecords.length > 0 && !isDailyLeave && !approvedCompForTarget && !approvedCompForCompDate) {
-            if (dateStr === '2026-12-14') {
+            if (isLiveMinExemptDate(dateStr)) {
               attendance = 1;
             } else {
               attendance = officialTotalMinutes >= 290 ? 1 : 0;

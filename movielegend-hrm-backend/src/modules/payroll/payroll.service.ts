@@ -23,6 +23,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { RealtimeEventsService } from '../realtime/realtime-events.service';
 import { randomUUID } from 'crypto';
 import { DepartmentScopeService } from '../phase2-policy/department-scope.service';
+import { isLiveMinExemptDate } from '../attendance/attendance.service';
 import { StorageService } from '../storage/storage.service';
 import { MediaStorageService } from '../storage/media-storage.service';
 import {
@@ -1553,7 +1554,7 @@ export class PayrollService {
     let earlyLeaveMinutes = 0;
 
     if (isLive) {
-      // Phòng Live: gom theo ngày, tổng thời gian các lượt hợp lệ trong ngày >= 4 tiếng 50 phút (290 phút) mới tính 1 công (miễn tạm ngày 2026-12-14)
+      // Phòng Live: gom theo ngày, tổng thời gian các lượt hợp lệ trong ngày >= 4 tiếng 50 phút (290 phút) mới tính 1 công (miễn tạm 14/12 và 17-20/12/2026)
       const dayStats = new Map<string, { minutes: number; hasAdjusted: boolean; hasValidCheckout: boolean }>();
       for (const record of records) {
         const dayKey = record.workDate.toISOString().slice(0, 10);
@@ -1573,7 +1574,7 @@ export class PayrollService {
         dayStats.set(dayKey, cur);
       }
       for (const [dayKey, stat] of dayStats.entries()) {
-        const isLiveMinExempt = dayKey === '2026-12-14';
+        const isLiveMinExempt = isLiveMinExemptDate(dayKey);
         if ((isLiveMinExempt && stat.hasValidCheckout) || stat.minutes >= 290 || stat.hasAdjusted) {
           actualWorkingDays += 1;
         }

@@ -114,7 +114,9 @@ export function CheckOutScreen() {
 
     const workedMinutes = getWorkedMinutes();
 
-    if (isLiveDepartment && workedMinutes !== null && workedMinutes < LIVE_MIN_SHIFT_MINUTES) {
+    const isLiveMinExempt = Boolean((currentAttendance as any)?.isLiveMinExempt);
+
+    if (!isLiveMinExempt && isLiveDepartment && workedMinutes !== null && workedMinutes < LIVE_MIN_SHIFT_MINUTES) {
       setWorkedMinutesSnapshot(workedMinutes);
       setEarlyReasonError(null);
       setLiveModalVisible(true);
