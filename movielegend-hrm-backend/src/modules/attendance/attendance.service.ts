@@ -1080,6 +1080,7 @@ export class AttendanceService {
     const visibleDepartmentIds = await this.scope.getVisibleDepartmentIds(actor);
     const departmentFilter = this.departmentFilter(query.departmentId, visibleDepartmentIds);
     const where: Prisma.AttendanceRecordWhereInput = {
+      user: { deletedAt: null, isActive: true },
       ...(departmentFilter ? { departmentId: departmentFilter } : {}),
       ...(query.status ? { status: query.status } : {}),
       ...(this.businessTime.inclusiveDateRange(query.fromDate, query.toDate)
@@ -1204,6 +1205,7 @@ export class AttendanceService {
 
     const records = await this.prisma.attendanceRecord.findMany({
       where: {
+        user: { deletedAt: null, isActive: true },
         ...(departmentFilter ? { departmentId: departmentFilter } : {}),
         workDate: workDateFilter,
       },
@@ -1212,8 +1214,10 @@ export class AttendanceService {
 
     const totalUsersCount = await this.prisma.user.count({
       where: {
+        deletedAt: null,
+        isActive: true,
         accountStatus: 'ACTIVE',
-        ...(departmentFilter ? { departmentLinks: { some: { departmentId: departmentFilter as any } } } : {}),
+        ...(departmentFilter ? { departmentLinks: { some: { departmentId: departmentFilter as any, leftAt: null } } } : {}),
       },
     });
 
