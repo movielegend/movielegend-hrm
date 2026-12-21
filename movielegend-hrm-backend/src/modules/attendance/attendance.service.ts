@@ -1588,12 +1588,13 @@ export class AttendanceService {
       if (visibleDepartmentIds !== null && !visibleDepartmentIds.includes(query.departmentId)) {
         throw forbidden('FORBIDDEN_DEPARTMENT_SCOPE', 'Bạn không có quyền truy cập phòng ban này');
       }
-      departmentFilter = { departmentId: query.departmentId };
+      departmentFilter = { departmentId: query.departmentId, leftAt: null };
     } else if (visibleDepartmentIds !== null) {
       departmentFilter = {
         departmentId: {
           in: visibleDepartmentIds.length > 0 ? visibleDepartmentIds : ['00000000-0000-0000-0000-000000000000'],
         },
+        leftAt: null,
       };
     }
 
@@ -1615,7 +1616,11 @@ export class AttendanceService {
       where: whereUser,
       include: {
         profile: { include: { position: true } },
-        departmentLinks: { include: { department: true } },
+        departmentLinks: {
+          where: { leftAt: null },
+          orderBy: [{ isPrimary: 'desc' }, { joinedAt: 'desc' }],
+          include: { department: true },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -1652,6 +1657,8 @@ export class AttendanceService {
       include: {
         profile: { include: { position: true } },
         departmentLinks: {
+          where: { leftAt: null },
+          orderBy: [{ isPrimary: 'desc' }, { joinedAt: 'desc' }],
           include: {
             department: {
               include: {
