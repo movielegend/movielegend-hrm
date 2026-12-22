@@ -23,8 +23,9 @@ import { getDepartment } from '../../../src/api/departments.api';
 import type { EmployeeUser } from '../../../src/types/employee.types';
 import { uploadFile } from '../../../src/api/uploads.api';
 import { resolveFileUrl } from '../../../src/utils/url';
+import { numberToVietnameseWords } from '../../../src/features/employee-requests/components/WorkAdvanceForm01View';
 
-const REQUEST_TYPES: { type: EmployeeRequestType, label: string, icon: keyof typeof MaterialCommunityIcons.glyphMap, color: string }[] = [
+const REQUEST_TYPES: { type: EmployeeRequestType, label: string, icon: keyof typeof MaterialCommunityIcons.glyphMap, color: string, leaderOnly?: boolean }[] = [
   { type: 'LEAVE', label: 'Nghỉ phép', icon: 'umbrella-outline', color: '#1B382B' },
   { type: 'COMPENSATORY_WORK', label: 'Làm bù', icon: 'calendar-sync-outline', color: '#1B382B' },
   { type: 'ATTENDANCE_ADJUSTMENT', label: 'Giải trình\ncông', icon: 'file-document-outline', color: '#1B382B' },
@@ -34,6 +35,7 @@ const REQUEST_TYPES: { type: EmployeeRequestType, label: string, icon: keyof typ
   { type: 'OVERTIME', label: 'Làm thêm\ngiờ', icon: 'clock-plus-outline', color: '#1B382B' },
   { type: 'DISBURSEMENT' as any, label: 'Giải ngân', icon: 'cash-multiple', color: '#1B382B' },
   { type: 'ADVANCE', label: 'Tạm ứng', icon: 'database-outline', color: '#1B382B' },
+  { type: 'WORK_ADVANCE', label: 'Tạm ứng\nchi phí', icon: 'file-document-edit-outline', color: '#1B382B', leaderOnly: true },
   { type: 'OTHER', label: 'Khác', icon: 'dots-horizontal', color: '#1B382B' },
 ];
 
@@ -265,6 +267,10 @@ export default function CreateRequestScreen() {
   const [advanceBankName, setAdvanceBankName] = useState('');
   const [advanceBankAccount, setAdvanceBankAccount] = useState('');
   const [advanceAccountHolder, setAdvanceAccountHolder] = useState('');
+
+  // Specific fields for Work Advance Form 01 (Đề nghị tạm ứng chi phí phòng ban)
+  const [workAdvanceExpectedUseTime, setWorkAdvanceExpectedUseTime] = useState('');
+  const [workAdvanceCommitment, setWorkAdvanceCommitment] = useState(true);
 
   // Specific fields for Purchase (Đề xuất mua sắm / Đơn mua hàng)
   const [purchaseItemName, setPurchaseItemName] = useState('');
@@ -597,8 +603,23 @@ export default function CreateRequestScreen() {
   const isLateOrEarly = selectedType === 'LATE_ARRIVAL' || selectedType === 'EARLY_LEAVE';
   const isPurchase = selectedType === 'PURCHASE';
   const isAdvance = selectedType === 'ADVANCE';
+  const isWorkAdvance = selectedType === 'WORK_ADVANCE';
   const isExpense = selectedType === 'EXPENSE';
-  const isFinancial = isAdvance || isExpense;
+  const isFinancial = isAdvance || isExpense || isWorkAdvance;
+
+  const isLeaderUser = React.useMemo(() => {
+    const rawRoles = (user as any)?.roles || [];
+    const roleCodes = (Array.isArray(rawRoles) ? rawRoles : [rawRoles]).map((r: any) =>
+      (typeof r === 'string' ? r : r?.code || r?.name || '').toUpperCase()
+    );
+    const deptLeaderId = (user as any)?.department?.leaderUserId;
+    return (
+      roleCodes.includes('LEADER') ||
+      roleCodes.includes('DEPARTMENT_HEAD') ||
+      roleCodes.includes('MANAGER') ||
+      (Boolean(deptLeaderId) && deptLeaderId === user?.id)
+    );
+  }, [user]);
 
   // Pre-fill user profile bank info when selecting ADVANCE
   useEffect(() => {
@@ -1300,6 +1321,8 @@ export default function CreateRequestScreen() {
       } else if (isAdvance) {
         const now = fromDate || new Date();
         generatedTitle = `[TẠM ỨNG LƯƠNG] Đề xuất tạm ứng lương tháng ${now.getMonth() + 1}/${now.getFullYear()}`;
+      } else if (isWorkAdvance) {
+        generatedTitle = `[TẠM ỨNG CHI PHÍ] ${content.trim().slice(0, 70) || 'Đề nghị tạm ứng chi phí'}`;
       } else if (isExpense) {
         generatedTitle = `${typeLabel} - ${amount ? Number(amount).toLocaleString('vi-VN') + ' VNĐ' : ''}`;
       } else if (isOvertime) {
@@ -1368,6 +1391,29 @@ export default function CreateRequestScreen() {
       }
       if (!advanceBankAccount.trim()) {
         showAlert('Thiếu thông tin', 'Vui lòng nhập số tài khoản nhận tiền.');
+        return;
+      }
+    }
+
+    if (isWorkAdvance) {
+      if (!content.trim()) {
+        showAlert('Thiếu thông tin', 'Vui lòng nhập mục đích tạm ứng.');
+        return;
+      }
+      if (!amount.trim() || Number(amount) <= 0) {
+        showAlert('Lỗi', 'Vui lòng nhập số tiền đề nghị tạm ứng (> 0 VNĐ).');
+        return;
+      }
+      if (!workAdvanceExpectedUseTime.trim()) {
+        showAlert('Thiếu thông tin', 'Vui lòng nhập thời gian dự kiến sử dụng.');
+        return;
+      }
+      if (!toDate) {
+        showAlert('Thiếu thông tin', 'Vui lòng chọn thời hạn quyết toán.');
+        return;
+      }
+      if (!workAdvanceCommitment) {
+        showAlert('Thiếu xác nhận', 'Vui lòng tích xác nhận cam kết sử dụng khoản tạm ứng đúng mục đích.');
         return;
       }
     }
@@ -1680,6 +1726,21 @@ export default function CreateRequestScreen() {
           accountHolder: advanceAccountHolder.trim(),
           requestTypeCategory: 'SALARY_ADVANCE_50_PERCENT',
         } : {}),
+        ...(isWorkAdvance ? {
+          requestType: 'WORK_ADVANCE',
+          formCode: 'MAU_01',
+          companyName: 'CÔNG TY TNHH THƯƠNG MẠI MOVIETECH',
+          companyTaxCode: '0111381671',
+          proposerName: userFullName,
+          departmentName: userDeptName || 'Phòng ban',
+          purpose: content.trim(),
+          amountInWords: numberToVietnameseWords(Number(amount)),
+          expectedUseTime: workAdvanceExpectedUseTime.trim(),
+          settlementDeadline: toDate ? formatDate(toDate) : '',
+          bankAccount: advanceBankAccount.trim(),
+          bankName: advanceBankName.trim(),
+          commitmentAccepted: workAdvanceCommitment,
+        } : {}),
         ...(selectedType === 'EXPENSE' ? {
           hasVat: Boolean(hasVat),
           vatInvoiceUrl: uploadedUrl || undefined,
@@ -1867,7 +1928,7 @@ export default function CreateRequestScreen() {
 
         <View style={styles.gridCard}>
           <View style={styles.gridRowWrap}>
-            {REQUEST_TYPES.map((t) => {
+            {REQUEST_TYPES.filter((t) => !t.leaderOnly || isLeaderUser).map((t) => {
               const isSelected = (t.type as string) === 'DISBURSEMENT'
                 ? (selectedType === 'PURCHASE' || selectedType === 'EXPENSE')
                 : selectedType === t.type;
@@ -3658,6 +3719,211 @@ export default function CreateRequestScreen() {
                   autoCapitalize="characters"
                 />
               </View>
+            </>
+          ) : isWorkAdvance ? (
+            <>
+              {/* Luồng duyệt 3 cấp (chỉ duyệt, không cần ký) */}
+              <View style={styles.advanceWorkflowBox}>
+                <View style={styles.advanceStepsContainer}>
+                  <View style={styles.advanceStepCol}>
+                    <View style={[styles.advanceStepCircle, styles.advanceStepCircleActive]}>
+                      <Text style={styles.advanceStepNum}>1</Text>
+                    </View>
+                    <Text style={styles.advanceStepName}>Đề xuất</Text>
+                    <Text style={styles.advanceStepSub}>Leader phòng ban</Text>
+                  </View>
+
+                  <View style={styles.advanceStepLine} />
+
+                  <View style={styles.advanceStepCol}>
+                    <View style={styles.advanceStepCircle}>
+                      <Text style={styles.advanceStepNum}>2</Text>
+                    </View>
+                    <Text style={styles.advanceStepName}>Duyệt</Text>
+                    <Text style={styles.advanceStepSub}>Leader HR</Text>
+                  </View>
+
+                  <View style={styles.advanceStepLine} />
+
+                  <View style={styles.advanceStepCol}>
+                    <View style={styles.advanceStepCircle}>
+                      <Text style={styles.advanceStepNum}>3</Text>
+                    </View>
+                    <Text style={styles.advanceStepName}>Duyệt</Text>
+                    <Text style={styles.advanceStepSub}>Leader Kế toán</Text>
+                  </View>
+                </View>
+              </View>
+
+              {/* Họ và tên người đề nghị & Bộ phận */}
+              <View style={styles.formItem}>
+                <Text style={styles.formLabel}>Họ và tên người đề nghị</Text>
+                <View style={[styles.inputBox, { backgroundColor: '#F8FAFC' }]}>
+                  <Text style={[styles.inputText, { fontWeight: '600', color: '#0F172A' }]}>{userFullName}</Text>
+                </View>
+              </View>
+
+              <View style={styles.formItem}>
+                <Text style={styles.formLabel}>Bộ phận</Text>
+                <View style={[styles.inputBox, { backgroundColor: '#F8FAFC' }]}>
+                  <Text style={[styles.inputText, { fontWeight: '600', color: '#0F172A' }]}>
+                    {userDeptName || 'Phòng ban của bạn'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Mục đích tạm ứng */}
+              <View style={styles.formItem}>
+                <Text style={styles.formLabel}>
+                  Mục đích tạm ứng <Text style={styles.required}>*</Text>
+                </Text>
+                <View style={styles.textAreaBox}>
+                  <TextInput
+                    style={styles.textAreaInput}
+                    placeholder="Ví dụ: Phí ship + hotline + hỗ trợ khách đánh giá..."
+                    placeholderTextColor="#94A3B8"
+                    multiline
+                    maxLength={500}
+                    autoCorrect={false}
+                    spellCheck={false}
+                    value={content}
+                    onChangeText={setContent}
+                    textAlignVertical="top"
+                  />
+                  <Text style={styles.counterText}>{content.length}/500</Text>
+                </View>
+              </View>
+
+              {/* Số tiền đề nghị tạm ứng & Bằng chữ */}
+              <View style={styles.formItem}>
+                <Text style={styles.formLabel}>
+                  Số tiền đề nghị tạm ứng <Text style={styles.required}>*</Text>
+                </Text>
+                <View style={styles.advanceAmountInputWrap}>
+                  <TextInput
+                    style={styles.advanceAmountInput}
+                    placeholder="0"
+                    placeholderTextColor="#94A3B8"
+                    keyboardType="numeric"
+                    value={amount ? parseInt(amount, 10).toLocaleString('vi-VN') : ''}
+                    onChangeText={(text) => setAmount(text.replace(/[^0-9]/g, ''))}
+                  />
+                  <Text style={styles.advanceAmountUnit}>VNĐ</Text>
+                </View>
+
+                <View style={styles.advanceChipsRow}>
+                  {[
+                    { label: '500k', value: 500000 },
+                    { label: '1 triệu', value: 1000000 },
+                    { label: '2 triệu', value: 2000000 },
+                    { label: '5 triệu', value: 5000000 },
+                  ].map((chip) => {
+                    const isSelected = amount === String(chip.value);
+                    return (
+                      <Pressable
+                        key={chip.value}
+                        style={[styles.advanceChip, isSelected && styles.advanceChipActive]}
+                        onPress={() => setAmount(String(chip.value))}
+                      >
+                        <Text style={[styles.advanceChipText, isSelected && styles.advanceChipTextActive]}>
+                          {chip.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <View style={styles.formItem}>
+                <Text style={styles.formLabel}>Bằng chữ</Text>
+                <View style={[styles.inputBox, { backgroundColor: '#F8FAFC' }]}>
+                  <Text style={[styles.inputText, { fontStyle: 'italic', color: '#1E293B' }]}>
+                    {amount && Number(amount) > 0 ? numberToVietnameseWords(Number(amount)) : 'Không đồng'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Thời gian dự kiến sử dụng */}
+              <View style={styles.formItem}>
+                <Text style={styles.formLabel}>
+                  Thời gian dự kiến sử dụng <Text style={styles.required}>*</Text>
+                </Text>
+                <TextInput
+                  style={styles.advanceTextInput}
+                  placeholder="Ví dụ: Tháng 12/2026 hoặc 22/12 - 31/12/2026"
+                  placeholderTextColor="#94A3B8"
+                  value={workAdvanceExpectedUseTime}
+                  onChangeText={setWorkAdvanceExpectedUseTime}
+                />
+              </View>
+
+              {/* Thời hạn quyết toán */}
+              <View style={styles.formItem}>
+                <Text style={styles.formLabel}>
+                  Thời hạn quyết toán <Text style={styles.required}>*</Text>
+                </Text>
+                <Pressable style={styles.inputBox} onPress={() => handleOpenDatePicker('to')}>
+                  <Text style={[styles.inputText, !toDate && styles.inputPlaceholder]}>
+                    {toDate ? formatDate(toDate) : 'Chọn ngày quyết toán'}
+                  </Text>
+                  <MaterialCommunityIcons name="calendar-month-outline" size={20} color="#475569" />
+                </Pressable>
+              </View>
+
+              {/* Thông tin nhận tiền (tùy chọn giống ghi chú STK/Ngân hàng dưới phiếu) */}
+              <View style={styles.advanceSectionHeaderRow}>
+                <MaterialCommunityIcons name="bank" size={18} color="#102739" />
+                <Text style={styles.advanceSectionHeaderTitle}>Thông tin tài khoản nhận tiền (nếu có)</Text>
+              </View>
+
+              <View style={styles.formItem}>
+                <Text style={styles.formLabel}>Số tài khoản</Text>
+                <TextInput
+                  style={styles.advanceTextInput}
+                  value={advanceBankAccount}
+                  onChangeText={setAdvanceBankAccount}
+                  placeholder="Ví dụ: 0828145662"
+                  placeholderTextColor="#94A3B8"
+                  keyboardType="numeric"
+                />
+              </View>
+
+              <View style={styles.formItem}>
+                <Text style={styles.formLabel}>Ngân hàng</Text>
+                <TextInput
+                  style={styles.advanceTextInput}
+                  value={advanceBankName}
+                  onChangeText={setAdvanceBankName}
+                  placeholder="Ví dụ: NCB, Vietcombank, MBBank..."
+                  placeholderTextColor="#94A3B8"
+                />
+              </View>
+
+              {/* Cam kết */}
+              <Pressable
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'flex-start',
+                  gap: 10,
+                  backgroundColor: '#F8FAFC',
+                  padding: 12,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: workAdvanceCommitment ? '#0F766E' : '#CBD5E1',
+                  marginTop: 6,
+                }}
+                onPress={() => setWorkAdvanceCommitment((prev) => !prev)}
+              >
+                <MaterialCommunityIcons
+                  name={workAdvanceCommitment ? 'checkbox-marked' : 'checkbox-blank-outline'}
+                  size={22}
+                  color={workAdvanceCommitment ? '#0F766E' : '#64748B'}
+                />
+                <Text style={{ flex: 1, fontSize: 12.5, color: '#334155', lineHeight: 18 }}>
+                  <Text style={{ fontWeight: '700' }}>Cam kết: </Text>
+                  Tôi cam kết sử dụng khoản tạm ứng đúng mục đích, cung cấp đầy đủ chứng từ và quyết toán đúng thời hạn.
+                </Text>
+              </Pressable>
             </>
           ) : isExpense ? (
             <>

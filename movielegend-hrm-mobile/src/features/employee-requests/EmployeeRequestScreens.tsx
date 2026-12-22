@@ -1,4 +1,5 @@
 import { ApprovalProgressLine } from './components/ApprovalProgressLine';
+import { WorkAdvanceForm01View } from './components/WorkAdvanceForm01View';
 import React, { useState, useCallback, useMemo } from 'react';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
@@ -390,9 +391,14 @@ export function EmployeeRequestDetailScreen() {
   })();
   const statusObj = getStatusDisplay(request);
   const isCompensatory = request.type === 'COMPENSATORY_WORK' || request.title?.includes('[LÀM BÙ]') || meta.requestType === 'COMPENSATORY_WORK';
-  const typeConfig = isCompensatory ? { label: 'Làm bù', color: '#0284C7', icon: 'calendar-sync-outline' } : getTypeConfig(request.type);
+  const isWorkAdvance = (request.type as string) === 'WORK_ADVANCE' || meta.requestType === 'WORK_ADVANCE';
+  const typeConfig = isCompensatory
+    ? { label: 'Làm bù', color: '#0284C7', icon: 'calendar-sync-outline' }
+    : isWorkAdvance
+      ? { label: 'Tạm ứng chi phí', color: '#0F766E', icon: 'file-document-edit-outline' }
+      : getTypeConfig(request.type);
   const dateStr = request.createdAt ? new Date(request.createdAt).toLocaleString('vi-VN') : '';
-  const isFinancial = request.type === 'ADVANCE' || request.type === 'EXPENSE' || request.type === 'PURCHASE';
+  const isFinancial = request.type === 'ADVANCE' || request.type === 'EXPENSE' || request.type === 'PURCHASE' || isWorkAdvance;
   const approvalSteps = Array.isArray(meta.approvalSteps) ? meta.approvalSteps : [];
 
   const rawRoles = currentUser?.roles || [];
@@ -901,6 +907,27 @@ export function EmployeeRequestDetailScreen() {
                     +1 công/ngày khi được duyệt
                   </Text>
                 </View>
+              </View>
+            )}
+
+            {/* Phiếu Mẫu 01 – Giấy đề nghị tạm ứng chi phí */}
+            {isWorkAdvance && (
+              <View style={{ marginBottom: 16 }}>
+                <WorkAdvanceForm01View
+                  proposerName={String(meta.proposerName || (request as any)?.user?.profile?.fullName || currentUser?.fullName || 'Leader phòng ban')}
+                  departmentName={String(meta.departmentName || (request as any)?.department?.name || currentUser?.department?.name || 'Phòng ban')}
+                  purpose={String(meta.purpose || request.content || '')}
+                  amount={Number(request.amount || 0)}
+                  amountInWords={meta.amountInWords ? String(meta.amountInWords) : undefined}
+                  expectedUseTime={meta.expectedUseTime ? String(meta.expectedUseTime) : undefined}
+                  settlementDeadline={meta.settlementDeadline ? String(meta.settlementDeadline) : undefined}
+                  bankAccount={meta.bankAccount ? String(meta.bankAccount) : undefined}
+                  bankName={meta.bankName ? String(meta.bankName) : undefined}
+                  createdAt={request.createdAt}
+                  status={request.status}
+                  stage={stage}
+                  approvalSteps={approvalSteps}
+                />
               </View>
             )}
 

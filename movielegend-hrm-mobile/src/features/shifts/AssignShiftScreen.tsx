@@ -20,7 +20,8 @@ import { CustomDatePickerModal } from '../../components/CustomDatePickerModal';
 import { CustomAlert } from '../../components/CustomAlert';
 
 import { useAuth } from '../../providers/AuthProvider';
-import { useShifts, useAssignShiftBatch, useDepartmentShiftAssignments } from '../../hooks/useShifts';
+import { useShifts, useAssignShiftBatch, useDepartmentShiftAssignments, useLiveChannels } from '../../hooks/useShifts';
+import { isLiveDepartmentNameOrCode } from '../attendance/live-reconciliation.utils';
 import { useScopedEmployees } from '../../hooks/useEmployees';
 import { useRegions } from '../../api/regions.api';
 import { useBranches } from '../../api/branches.api';
@@ -36,9 +37,15 @@ export function AssignShiftScreen() {
   const { user } = useAuth();
 
   const isLeaderRoute = segments[0] === 'leader';
+  const isHrRoute = segments[0] === 'hr';
+  const isHR =
+    isHrRoute ||
+    user?.roles?.includes('HR') ||
+    user?.roles?.some?.((r: any) => String(r?.name || r?.role?.code || r).toUpperCase().includes('HR'));
   const isAdmin =
     !isLeaderRoute &&
-    (user?.roles?.includes('ADMIN') ||
+    (isHR ||
+      user?.roles?.includes('ADMIN') ||
       user?.roles?.some?.((r: any) => r.name?.toUpperCase().includes('ADMIN') || r.role?.code === 'admin'));
 
   const isGlobalAdmin = Boolean(
@@ -116,8 +123,10 @@ export function AssignShiftScreen() {
   // Card 02 States
   const [selectedEmployees, setSelectedEmployees] = useState<SelectOption[]>([]);
   const [selectedShift, setSelectedShift] = useState<SelectOption | null>(null);
+  const [selectedLiveChannel, setSelectedLiveChannel] = useState<SelectOption | null>(null);
   const [employeeModalVisible, setEmployeeModalVisible] = useState(false);
   const [shiftModalVisible, setShiftModalVisible] = useState(false);
+  const [liveChannelModalVisible, setLiveChannelModalVisible] = useState(false);
 
   // Tab & Mode States (Phân ca tuần vs Vá ca đột xuất)
   const params = useLocalSearchParams<{ mode?: string }>();
@@ -135,7 +144,9 @@ export function AssignShiftScreen() {
   const [patchDate, setPatchDate] = useState<Date>(() => new Date());
   const [showPatchDatePicker, setShowPatchDatePicker] = useState(false);
   const [selectedPatchShift, setSelectedPatchShift] = useState<SelectOption | null>(null);
+  const [selectedPatchLiveChannel, setSelectedPatchLiveChannel] = useState<SelectOption | null>(null);
   const [patchShiftModalVisible, setPatchShiftModalVisible] = useState(false);
+  const [patchLiveChannelModalVisible, setPatchLiveChannelModalVisible] = useState(false);
   const [selectedPatchUserIds, setSelectedPatchUserIds] = useState<string[]>([]);
   const [patchReason, setPatchReason] = useState<string>('Bổ sung nhân sự ca thiếu đột xuất');
 
@@ -253,6 +264,29 @@ export function AssignShiftScreen() {
     Boolean(currentTargetDeptId)
   );
   const existingAssignments = deptAssignmentsQuery.data || [];
+
+  const isLiveDepartment = useMemo(() => {
+    if (!isAdmin) {
+      return isLiveDepartmentNameOrCode(leaderDeptName, (user?.department as any)?.code);
+    }
+    if (selectedDeptId !== 'ALL') {
+      const dept = departments.find((d: any) => d.id === selectedDeptId);
+      return isLiveDepartmentNameOrCode(dept?.name, dept?.code);
+    }
+    return selectedEmployees.some((emp: any) =>
+      isLiveDepartmentNameOrCode(emp?.raw?.department?.name, emp?.raw?.department?.code)
+    );
+  }, [isAdmin, leaderDeptName, user?.department, selectedDeptId, departments, selectedEmployees]);
+
+  const liveChannelsQuery = useLiveChannels(isLiveDepartment);
+  const liveChannelOptions: SelectOption[] = useMemo(() => {
+    return (liveChannelsQuery.data || []).map((ch) => ({
+      id: ch.id,
+      label: ch.name,
+      subtitle: ch.tiktokHandle ? `${ch.tiktokHandle} • ID: ${ch.liveCreatorId}` : `ID: ${ch.liveCreatorId}`,
+      raw: ch,
+    }));
+  }, [liveChannelsQuery.data]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -407,11 +441,18 @@ export function AssignShiftScreen() {
 
     for (const [deptId, uIds] of deptGroups.entries()) {
       if (!selectedShift?.id) continue;
+      const channelRaw = (selectedLiveChannel as any)?.raw;
       await assignBatchMutation.mutateAsync({
         userIds: uIds,
         departmentId: deptId,
         shiftId: selectedShift.id,
         dates: datesToAssign,
+        ...(isLiveDepartment && selectedLiveChannel?.id
+          ? {
+              liveChannelId: selectedLiveChannel.id,
+              liveCreatorId: channelRaw?.liveCreatorId || selectedLiveChannel.id,
+            }
+          : {}),
         allowOverwrite,
         reason: allowOverwrite ? 'Điều chuyển / Vá ca bởi Leader' : undefined,
       });
@@ -504,6 +545,8 @@ export function AssignShiftScreen() {
       const currentShiftTime = assignment?.shift
         ? `${assignment.shift.startTime} - ${assignment.shift.endTime}`
         : null;
+      const currentLiveChannelName =
+        assignment?.liveChannelName || assignment?.liveChannel?.name || null;
 
       const canSelect = !isAlreadyInTarget && !hasCheckedIn;
 
@@ -514,6 +557,7 @@ export function AssignShiftScreen() {
         assignment,
         currentShiftName,
         currentShiftTime,
+        currentLiveChannelName,
         isAlreadyInTarget,
         hasCheckedIn,
         canSelect,
@@ -579,11 +623,18 @@ export function AssignShiftScreen() {
           text: 'Xác nhận vá ca',
           onPress: async () => {
             try {
+              const patchChannelRaw = (selectedPatchLiveChannel as any)?.raw;
               await assignBatchMutation.mutateAsync({
                 userIds: selectedPatchUserIds,
                 departmentId: currentDeptId,
                 shiftId: selectedPatchShift.id!,
                 dates: [patchDateIso],
+                ...(isLiveDepartment && selectedPatchLiveChannel?.id
+                  ? {
+                      liveChannelId: selectedPatchLiveChannel.id,
+                      liveCreatorId: patchChannelRaw?.liveCreatorId || selectedPatchLiveChannel.id,
+                    }
+                  : {}),
                 allowOverwrite: true,
                 reason: patchReason.trim() || 'Điều chuyển / Vá ca đột xuất',
               });
@@ -815,6 +866,30 @@ export function AssignShiftScreen() {
                     <Ionicons name="chevron-down" size={18} color="#64748B" />
                   </Pressable>
 
+                  {/* Kênh Live (chỉ hiện khi phân ca phòng Live) */}
+                  {isLiveDepartment && (
+                    <View style={{ marginTop: 14 }}>
+                      <View style={styles.fieldHeaderRow}>
+                        <Text style={styles.fieldLabel}>Kênh Live phân công</Text>
+                        <View style={styles.liveTagPill}>
+                          <Ionicons name="radio-outline" size={12} color="#0F766E" />
+                          <Text style={styles.liveTagPillText}>Phòng Live</Text>
+                        </View>
+                      </View>
+                      <Pressable style={styles.selectPill} onPress={() => setLiveChannelModalVisible(true)}>
+                        <View style={styles.selectLeft}>
+                          <Text
+                            style={[styles.selectText, !selectedLiveChannel && styles.placeholderText]}
+                            numberOfLines={1}
+                          >
+                            {selectedLiveChannel ? selectedLiveChannel.label : 'Chọn kênh Live (VD: Máy Chiếu, SayHi)...'}
+                          </Text>
+                        </View>
+                        <Ionicons name="chevron-down" size={18} color="#64748B" />
+                      </Pressable>
+                    </View>
+                  )}
+
                   {/* Reassign / Vá ca Warning Notice */}
                   {conflictedEmployees.length > 0 && (
                     <View style={styles.reassignNoticeBox}>
@@ -1021,6 +1096,24 @@ export function AssignShiftScreen() {
                     <Ionicons name="chevron-down" size={18} color="#64748B" />
                   </Pressable>
 
+                  {/* Kênh Live (Vá ca phòng Live) */}
+                  {isLiveDepartment && (
+                    <View style={{ marginTop: 12 }}>
+                      <Text style={styles.fieldLabel}>Kênh Live đích</Text>
+                      <Pressable style={styles.selectPill} onPress={() => setPatchLiveChannelModalVisible(true)}>
+                        <View style={styles.selectLeft}>
+                          <Text
+                            style={[styles.selectText, !selectedPatchLiveChannel && styles.placeholderText]}
+                            numberOfLines={1}
+                          >
+                            {selectedPatchLiveChannel ? selectedPatchLiveChannel.label : 'Chọn kênh Live cần vá...'}
+                          </Text>
+                        </View>
+                        <Ionicons name="chevron-down" size={18} color="#64748B" />
+                      </Pressable>
+                    </View>
+                  )}
+
                   {/* Tóm tắt quân số ca đích */}
                   {selectedPatchShift && (
                     <View style={styles.targetShiftSummaryBox}>
@@ -1113,6 +1206,15 @@ export function AssignShiftScreen() {
                                 ) : (
                                   <View style={styles.noShiftBadge}>
                                     <Text style={styles.noShiftBadgeText}>Chưa xếp ca</Text>
+                                  </View>
+                                )}
+
+                                {candidate.currentLiveChannelName && (
+                                  <View style={styles.liveChannelBadge}>
+                                    <Ionicons name="videocam-outline" size={11} color="#0F766E" />
+                                    <Text style={styles.liveChannelBadgeText}>
+                                      {candidate.currentLiveChannelName}
+                                    </Text>
                                   </View>
                                 )}
 
@@ -1290,6 +1392,26 @@ export function AssignShiftScreen() {
         selectedValue={selectedPatchShift?.id}
         onSelect={setSelectedPatchShift}
         onClose={() => setPatchShiftModalVisible(false)}
+      />
+
+      <SelectModal
+        visible={liveChannelModalVisible}
+        title="Chọn Kênh Live"
+        options={liveChannelOptions}
+        isLoading={liveChannelsQuery.isLoading}
+        selectedValue={selectedLiveChannel?.id}
+        onSelect={setSelectedLiveChannel}
+        onClose={() => setLiveChannelModalVisible(false)}
+      />
+
+      <SelectModal
+        visible={patchLiveChannelModalVisible}
+        title="Chọn Kênh Live cần vá"
+        options={liveChannelOptions}
+        isLoading={liveChannelsQuery.isLoading}
+        selectedValue={selectedPatchLiveChannel?.id}
+        onSelect={setSelectedPatchLiveChannel}
+        onClose={() => setPatchLiveChannelModalVisible(false)}
       />
     </View>
   );
@@ -1890,5 +2012,35 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  liveTagPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#CCFBF1',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  liveTagPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#0F766E',
+  },
+  liveChannelBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#F0FDFA',
+    borderWidth: 1,
+    borderColor: '#99F6E4',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  liveChannelBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#0F766E',
   },
 });

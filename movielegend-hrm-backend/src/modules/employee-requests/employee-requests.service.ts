@@ -27,6 +27,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 
 function getRequestCreateTitle(type: EmployeeRequestType | string, title?: string): string {
   if (title?.includes('[LÀM BÙ]') || type === 'COMPENSATORY_WORK') return 'Đơn xin làm bù mới';
+  if (title?.includes('[TẠM ỨNG CHI PHÍ]') || type === 'WORK_ADVANCE') return 'Đề nghị tạm ứng chi phí mới';
   if (title?.includes('[ACCOUNT_DELETION]')) return 'Yêu cầu xóa tài khoản mới';
   switch (type) {
     case EmployeeRequestType.PURCHASE:
@@ -60,6 +61,7 @@ function getRequestCreateTitle(type: EmployeeRequestType | string, title?: strin
 
 function getRequestApproveTitle(type: EmployeeRequestType | string, title?: string): string {
   if (title?.includes('[LÀM BÙ]') || type === 'COMPENSATORY_WORK') return 'Đơn làm bù đã được duyệt';
+  if (title?.includes('[TẠM ỨNG CHI PHÍ]') || type === 'WORK_ADVANCE') return 'Đề nghị tạm ứng chi phí đã được duyệt';
   if (title?.includes('[ACCOUNT_DELETION]')) return 'Yêu cầu xóa tài khoản đã được duyệt';
   switch (type) {
     case EmployeeRequestType.LATE_ARRIVAL:
@@ -87,6 +89,7 @@ function getRequestApproveTitle(type: EmployeeRequestType | string, title?: stri
 
 function getRequestRejectTitle(type: EmployeeRequestType | string, title?: string): string {
   if (title?.includes('[LÀM BÙ]') || type === 'COMPENSATORY_WORK') return 'Đơn làm bù bị từ chối';
+  if (title?.includes('[TẠM ỨNG CHI PHÍ]') || type === 'WORK_ADVANCE') return 'Đề nghị tạm ứng chi phí bị từ chối';
   if (title?.includes('[ACCOUNT_DELETION]')) return 'Yêu cầu xóa tài khoản bị từ chối';
   switch (type) {
     case EmployeeRequestType.PURCHASE:
@@ -126,6 +129,19 @@ export class EmployeeRequestsService {
     private readonly businessTime: BusinessTimeService,
     private readonly notifications: NotificationsService,
   ) {}
+
+  private isWorkAdvanceRecord(type: EmployeeRequestType | string, meta?: any): boolean {
+    return (type === EmployeeRequestType.OTHER || type === 'WORK_ADVANCE') && meta?.requestType === 'WORK_ADVANCE';
+  }
+
+  private isFinancialRecord(type: EmployeeRequestType | string, meta?: any): boolean {
+    return (
+      type === EmployeeRequestType.ADVANCE ||
+      type === EmployeeRequestType.EXPENSE ||
+      type === EmployeeRequestType.PURCHASE ||
+      this.isWorkAdvanceRecord(type, meta)
+    );
+  }
 
   private async assertMonthlyAttendanceQuota(
     actor: AuthenticatedUser,
@@ -224,7 +240,11 @@ export class EmployeeRequestsService {
     }
 
     const isCompensatoryWork = (dto.type as string) === 'COMPENSATORY_WORK' || dto.title?.includes('[LÀM BÙ]');
-    const requestType = (isAccountDeletion || isCompensatoryWork) ? EmployeeRequestType.OTHER : dto.type;
+    const isWorkAdvance =
+      (dto.type as string) === 'WORK_ADVANCE' ||
+      (dto.attachmentMetadata as any)?.requestType === 'WORK_ADVANCE';
+    const requestType =
+      isAccountDeletion || isCompensatoryWork || isWorkAdvance ? EmployeeRequestType.OTHER : dto.type;
     let requestTitle = dto.title;
     if (isAccountDeletion && !dto.title.includes('[ACCOUNT_DELETION]')) {
       requestTitle = `[ACCOUNT_DELETION] ${dto.title}`;
@@ -279,7 +299,11 @@ export class EmployeeRequestsService {
       requestTitle = `[NGHỈ PHÉP] ${leaveType}${timePart}${dateStr ? ` - ${dateStr}` : ''}`;
     }
 
-    const isFinancial = dto.type === EmployeeRequestType.ADVANCE || dto.type === EmployeeRequestType.EXPENSE || dto.type === EmployeeRequestType.PURCHASE;
+    const isFinancial =
+      dto.type === EmployeeRequestType.ADVANCE ||
+      dto.type === EmployeeRequestType.EXPENSE ||
+      dto.type === EmployeeRequestType.PURCHASE ||
+      isWorkAdvance;
     const isAdvance = dto.type === EmployeeRequestType.ADVANCE;
 
     let leaderId: string | undefined;
@@ -534,6 +558,30 @@ export class EmployeeRequestsService {
       }
     }
 
+    // Xử lý riêng cho Giấy Đề Nghị Tạm Ứng chi phí phòng ban (Mẫu 01 - WORK_ADVANCE)
+    if (isWorkAdvance) {
+      if (!isCreatorLeader) {
+        throw forbidden(
+          'LEADER_ONLY_WORK_ADVANCE',
+          'Chỉ Trưởng bộ phận (Leader phòng ban) mới có quyền tạo Đề nghị tạm ứng chi phí.',
+        );
+      }
+      const workMeta = (dto.attachmentMetadata as Record<string, any> | undefined) ?? {};
+      const purpose = String(workMeta.purpose || dto.content || '').trim();
+      if (!purpose) {
+        throw badRequest('WORK_ADVANCE_PURPOSE_REQUIRED', 'Vui lòng nhập mục đích tạm ứng.');
+      }
+      if (amountVal <= 0) {
+        throw badRequest('INVALID_ADVANCE_AMOUNT', 'Số tiền đề nghị tạm ứng phải lớn hơn 0.');
+      }
+      if (workMeta.commitmentAccepted === false) {
+        throw badRequest('COMMITMENT_REQUIRED', 'Vui lòng xác nhận cam kết sử dụng khoản tạm ứng đúng mục đích.');
+      }
+      if (!requestTitle || requestTitle === 'Tạm ứng chi phí' || requestTitle === 'Yêu cầu') {
+        requestTitle = `[TẠM ỨNG CHI PHÍ] ${purpose.slice(0, 70)}`;
+      }
+    }
+
     // Xử lý riêng cho Đơn Tạm ứng Lương (ADVANCE) - Leader sẽ trực tiếp xét duyệt
     if (isAdvance) {
       if (amountVal <= 0) {
@@ -549,7 +597,10 @@ export class EmployeeRequestsService {
     const isPurchase = requestType === EmployeeRequestType.PURCHASE;
     let initialStage = 'PENDING';
     if (isFinancial) {
-      if (isAdvance) {
+      if (isWorkAdvance) {
+        // Giấy đề nghị tạm ứng chi phí (Mẫu 01): Leader phòng ban đề xuất -> Leader HR duyệt -> Leader Kế toán duyệt & giải ngân
+        initialStage = 'PENDING_HR';
+      } else if (isAdvance) {
         // Tạm ứng lương: Nhân viên -> Leader duyệt -> Kế toán trưởng duyệt & đi lương
         // Nếu chính Leader đề xuất -> Chuyển thẳng Kế toán trưởng
         initialStage = isCreatorLeader ? 'PENDING_ACCOUNTANT' : 'PENDING_LEADER';
@@ -568,6 +619,7 @@ export class EmployeeRequestsService {
       ...(Array.isArray(dto.images) && dto.images.length > 0 ? { images: dto.images } : {}),
       ...(typeof dto.hasVat === 'boolean' ? { hasVat: dto.hasVat } : {}),
       ...(isCompensatoryWork ? { requestType: 'COMPENSATORY_WORK' } : {}),
+      ...(isWorkAdvance ? { requestType: 'WORK_ADVANCE' } : {}),
       ...(isFinancial ? { stage: initialStage, approvalSteps: [] } : {}),
     };
 
@@ -754,19 +806,26 @@ export class EmployeeRequestsService {
         EmployeeRequestType.PURCHASE,
       ];
 
+      const financialWhere: Prisma.EmployeeRequestWhereInput = {
+        OR: [
+          { type: { in: financialTypes } },
+          {
+            type: EmployeeRequestType.OTHER,
+            attachmentMetadata: { path: ['requestType'], equals: 'WORK_ADVANCE' },
+          },
+        ],
+      };
+
       if (departmentId) {
         if (ownDeptIds.includes(departmentId)) {
           where = { departmentId };
         } else {
           where = {
-            departmentId,
-            type: { in: financialTypes },
+            AND: [{ departmentId }, financialWhere],
           };
         }
       } else {
-        const orConditions: Prisma.EmployeeRequestWhereInput[] = [
-          { type: { in: financialTypes } },
-        ];
+        const orConditions: Prisma.EmployeeRequestWhereInput[] = [financialWhere];
         if (ownDeptIds.length > 0) {
           orConditions.push({ departmentId: { in: ownDeptIds } });
         }
@@ -917,10 +976,7 @@ export class EmployeeRequestsService {
     const isHr = await this.isHrActor(actor);
     const isRegionAdmin = this.scope.isRegionAdmin(actor);
     const isGlobalAdmin = (actor.roles.includes('ADMIN') && !isRegionAdmin) || this.scope.isGlobalAdmin(actor);
-    const isFinancial =
-      request.type === EmployeeRequestType.ADVANCE ||
-      request.type === EmployeeRequestType.EXPENSE ||
-      request.type === EmployeeRequestType.PURCHASE;
+    const isFinancial = this.isFinancialRecord(request.type, request.attachmentMetadata);
 
     let canView = false;
     if (isOwner || isGlobalAdmin || isHr) {
@@ -1024,10 +1080,11 @@ export class EmployeeRequestsService {
       throw badRequest('EMPLOYEE_REQUEST_NOT_PENDING', 'Yêu cầu không còn ở trạng thái chờ xử lý');
     }
 
-    const isFinancial = request.type === EmployeeRequestType.ADVANCE || request.type === EmployeeRequestType.EXPENSE || request.type === EmployeeRequestType.PURCHASE;
     const currentMeta = (typeof request.attachmentMetadata === 'object' && request.attachmentMetadata !== null)
       ? { ...(request.attachmentMetadata as Record<string, any>) }
       : {};
+    const isWorkAdvance = this.isWorkAdvanceRecord(request.type, currentMeta);
+    const isFinancial = this.isFinancialRecord(request.type, currentMeta);
     const currentStage = currentMeta.stage || 'PENDING';
     const amount = Number(request.amount || 0);
 
@@ -1589,6 +1646,53 @@ export class EmployeeRequestsService {
           return updated;
         }
 
+        // Giấy đề nghị tạm ứng chi phí (Mẫu 01): Leader HR chỉ cần duyệt -> chuyển thẳng Leader Kế toán
+        if (isWorkAdvance) {
+          const newStep = {
+            stage: 'PENDING_HR',
+            action: 'HR_APPROVED',
+            actorId: actor.userId,
+            actorName,
+            note: payload?.note || 'Leader HR đã duyệt đề nghị tạm ứng chi phí, chuyển Leader Kế toán',
+            at: new Date().toISOString(),
+          };
+
+          const updatedMeta = {
+            ...currentMeta,
+            stage: 'PENDING_ACCOUNTANT',
+            hrFirmApprovedAt: new Date().toISOString(),
+            hrFirmApprovedBy: actor.userId,
+            approvalSteps: [...existingSteps, newStep],
+          };
+
+          const updated = await tx.employeeRequest.update({
+            where: { id },
+            data: { attachmentMetadata: updatedMeta as Prisma.InputJsonValue },
+          });
+
+          const accountantUserIds = await this.findAccountantUserIds(tx);
+          if (accountantUserIds.length > 0) {
+            const notif = await this.notifications.createForUsers(tx, accountantUserIds, {
+              type: NotificationType.SYSTEM,
+              title: 'Đề nghị tạm ứng chi phí chờ Leader Kế toán duyệt',
+              body: `Leader HR đã duyệt phiếu "${request.title}" (${amount.toLocaleString('vi-VN')} VNĐ). Chuyển Leader Kế toán duyệt & giải ngân.`,
+              metadata: { requestId: id },
+            });
+            this.notifications.emitCreated(notif);
+          }
+
+          // Thông báo cho Leader phòng ban biết phiếu đã được HR duyệt lần 1
+          const proposerNotif = await this.notifications.createForUsers(tx, [request.userId], {
+            type: NotificationType.SYSTEM,
+            title: 'Đề nghị tạm ứng chi phí đã được HR duyệt lần 1',
+            body: `Phiếu "${request.title}" (${amount.toLocaleString('vi-VN')} VNĐ) của bạn đã được Leader HR duyệt lần 1 và chuyển sang Leader Kế toán.`,
+            metadata: { requestId: id },
+          });
+          this.notifications.emitCreated(proposerNotif);
+
+          return updated;
+        }
+
         // Đơn Thanh toán (EXPENSE) hoặc Non-Purchase:
         // Điều kiện tài chính: < 2tr ko VAT hoặc có VAT -> PENDING_ACCOUNTANT; > 2tr ko VAT -> PENDING_ADMIN
         const nextStage = (hasVat || amount <= NON_VAT_ADMIN_THRESHOLD) ? 'PENDING_ACCOUNTANT' : 'PENDING_ADMIN';
@@ -1845,7 +1949,7 @@ export class EmployeeRequestsService {
         }
 
         // Nếu Kế toán chọn "Duyệt chờ thanh toán" -> Đẩy lên Ban Giám Đốc (cho ADVANCE / EXPENSE)
-        if (payload?.forwardToAdmin) {
+        if (!isWorkAdvance && payload?.forwardToAdmin) {
           const newStep = {
             stage: currentStage,
             action: 'FORWARD_ADMIN',
@@ -1915,8 +2019,14 @@ export class EmployeeRequestsService {
         // Notify the creator that money has been disbursed!
         const notif = await this.notifications.createForUsers(tx, [request.userId], {
           type: NotificationType.SYSTEM,
-          title: isAdvance ? 'Đã giải ngân tạm ứng thành công' : 'Đã thanh toán thành công',
-          body: `Đơn "${request.title}" (${amount.toLocaleString('vi-VN')} VNĐ) của bạn đã được Kế toán trưởng ${isAdvance ? 'giải ngân tạm ứng' : 'thanh toán'} thành công.`,
+          title: isWorkAdvance
+            ? 'Đã duyệt & giải ngân tạm ứng chi phí'
+            : isAdvance
+              ? 'Đã giải ngân tạm ứng thành công'
+              : 'Đã thanh toán thành công',
+          body: isWorkAdvance
+            ? `Phiếu "${request.title}" (${amount.toLocaleString('vi-VN')} VNĐ) của bạn đã được Leader Kế toán duyệt và giải ngân thành công.`
+            : `Đơn "${request.title}" (${amount.toLocaleString('vi-VN')} VNĐ) của bạn đã được Kế toán trưởng ${isAdvance ? 'giải ngân tạm ứng' : 'thanh toán'} thành công.`,
           metadata: { requestId: id, disbursementProofUrl: payload?.disbursementProofUrl },
         });
         this.notifications.emitCreated(notif);
@@ -1942,10 +2052,7 @@ export class EmployeeRequestsService {
       throw badRequest('EMPLOYEE_REQUEST_NOT_PENDING', 'Yêu cầu không còn ở trạng thái chờ xử lý');
     }
 
-    const isFinancial =
-      request.type === EmployeeRequestType.ADVANCE ||
-      request.type === EmployeeRequestType.EXPENSE ||
-      request.type === EmployeeRequestType.PURCHASE;
+    const isFinancial = this.isFinancialRecord(request.type, request.attachmentMetadata);
     const isAccountant = await this.isAccountantActor(actor);
     const isHr = await this.isHrActor(actor);
     const isRegionAdmin = this.scope.isRegionAdmin(actor);

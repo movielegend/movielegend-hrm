@@ -4,6 +4,34 @@ import type { EmployeeUser } from './employee.types';
 export type AttendanceStatus = 'CHECKED_IN' | 'CHECKED_OUT' | 'MISSING' | 'ADJUSTED';
 export type AttendanceUiState = 'NONE' | 'CHECKED_IN' | 'CHECKED_OUT';
 export type AttendanceAdjustmentStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+export type TikTokMatchStatus = 'MATCHED' | 'UNMATCHED' | 'MANUAL' | 'CROSS_CHANNEL' | 'PENDING';
+
+export interface TikTokLiveSession {
+  id?: string;
+  sessionId?: string;
+  liveChannelId?: string | null;
+  liveChannelName?: string | null;
+  liveCreatorId?: string | null;
+  startTime: string;
+  endTime: string;
+  durationMinutes: number;
+  durationFormatted?: string | null;
+}
+
+export interface LiveReconciliationFields {
+  liveChannelId?: string | null;
+  liveCreatorId?: string | null;
+  liveChannelName?: string | null;
+  tiktokStartTime?: string | null;
+  tiktokEndTime?: string | null;
+  tiktokTotalMinutes?: number | null;
+  tiktokDurationFormatted?: string | null;
+  tiktokSessions?: TikTokLiveSession[];
+  tiktokMatchStatus?: TikTokMatchStatus | null;
+  appWorkedMinutes?: number | null;
+  appOvertimeMinutes?: number | null;
+  isLiveDepartment?: boolean;
+}
 
 export interface Coordinates {
   latitude: number;
@@ -12,7 +40,7 @@ export interface Coordinates {
   timestamp?: number | null;
 }
 
-export interface AttendanceRecord {
+export interface AttendanceRecord extends LiveReconciliationFields {
   id: string;
   userId: string;
   departmentId: string;
@@ -141,4 +169,25 @@ export interface AttendanceDetail extends AttendanceRecord {
     attendanceLocation?: AttendanceLocation | null;
   };
   adjustmentSummary?: AttendanceAdjustment[];
+}
+
+export interface ImportTikTokLiveResponse {
+  success?: boolean;
+  message?: string;
+  totalRowsRead?: number;
+  totalSessionsParsed?: number;
+  matchedCount?: number;
+  unmatchedCount?: number;
+  skippedCount?: number;
+  errors?: string[];
+}
+
+export interface ReassignTikTokSessionPayload {
+  attendanceRecordId?: string;
+  userId?: string;
+  workDate?: string;
+  liveChannelId?: string;
+  liveCreatorId?: string;
+  tiktokSessionIds?: string[];
+  note?: string;
 }

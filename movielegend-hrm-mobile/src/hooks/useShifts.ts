@@ -7,6 +7,7 @@ import {
   createShiftSwap,
   deleteShift,
   getDepartmentShiftAssignments,
+  getLiveChannels,
   getMySchedule,
   getShifts,
   updateShift,
@@ -24,6 +25,15 @@ import type {
   ShiftSwapPayload,
   UpdateShiftPayload,
 } from '../types/shift.types';
+
+export function useLiveChannels(enabled = true) {
+  return useQuery({
+    queryKey: ['live-channels'],
+    queryFn: getLiveChannels,
+    enabled,
+    staleTime: 5 * 60 * 1000,
+  });
+}
 
 export function useShifts(departmentId?: string) {
   return useQuery({
