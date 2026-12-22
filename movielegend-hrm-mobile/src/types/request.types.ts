@@ -8,6 +8,7 @@ export type EmployeeRequestType =
   | 'EARLY_LEAVE'
   | 'BUSINESS_TRIP'
   | 'ADVANCE'
+  | 'WORK_ADVANCE'
   | 'EXPENSE'
   | 'PURCHASE'
   | 'EQUIPMENT'

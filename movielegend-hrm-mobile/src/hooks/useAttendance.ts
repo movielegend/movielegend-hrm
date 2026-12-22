@@ -9,10 +9,13 @@ import {
   getAttendanceHistory,
   getAttendanceReport,
   getCurrentAttendance,
+  importTikTokLiveSessions,
+  reassignTikTokLiveSession,
   trackLocation,
   updateAttendanceLocation,
   deleteAttendanceLocation,
   getAttendanceDashboardStats,
+  type ImportTikTokLivePayload,
 } from '../api/attendance.api';
 import { queryKeys } from '../constants/queryKeys';
 import type {
@@ -22,6 +25,7 @@ import type {
   CheckInPayload,
   CheckOutPayload,
   Coordinates,
+  ReassignTikTokSessionPayload,
 } from '../types/attendance.types';
 
 export function useAttendanceHistory(filters: AttendanceHistoryFilters = {}) {
@@ -121,6 +125,22 @@ export function useTrackLocation() {
   return useMutation({
     mutationFn: (payload: Coordinates) => trackLocation(payload),
     retry: false,
+  });
+}
+
+export function useImportTikTokLiveSessions() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: ImportTikTokLivePayload) => importTikTokLiveSessions(payload),
+    onSuccess: () => invalidateAttendance(queryClient),
+  });
+}
+
+export function useReassignTikTokLiveSession() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: ReassignTikTokSessionPayload) => reassignTikTokLiveSession(payload),
+    onSuccess: () => invalidateAttendance(queryClient),
   });
 }
 

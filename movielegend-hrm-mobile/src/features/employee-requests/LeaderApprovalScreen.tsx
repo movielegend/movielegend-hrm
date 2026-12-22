@@ -1,4 +1,5 @@
 import { ApprovalProgressLine } from './components/ApprovalProgressLine';
+import { WorkAdvanceForm01View } from './components/WorkAdvanceForm01View';
 import React, { useState, useRef, useCallback, useMemo } from 'react';
 import { useAppAlert } from '../../contexts/AlertContext';
 import { StyleSheet, Text, View, Pressable, ScrollView, TextInput, KeyboardAvoidingView, Platform, Image, TouchableOpacity, RefreshControl, Modal, StatusBar } from 'react-native';
@@ -584,7 +585,6 @@ export function LeaderApprovalScreen() {
   const userDept = reqDept?.name || 'Không rõ phòng ban';
   const userPos = reqUser?.profile?.position?.name || 'Nhân viên';
   const dateStr = request.createdAt ? new Date(request.createdAt).toLocaleString('vi-VN') : '';
-  const isFinancial = request.type === 'ADVANCE' || request.type === 'EXPENSE' || request.type === 'PURCHASE';
   const amount = Number(request.amount || 0);
 
   const formatDateStr = (dateVal?: string | Date | null) => {
@@ -645,6 +645,8 @@ export function LeaderApprovalScreen() {
   const disbursementProofUrl = meta.disbursementProofUrl || disburseStep?.disbursementProofUrl;
   const bankRefCode = meta.bankRefCode || disburseStep?.bankRefCode;
   const isDisbursedOrPurchasing = stage === 'PENDING_HR_PURCHASE' || stage === 'DISBURSED' || Boolean(disburseStep) || Boolean(disbursementProofUrl);
+  const isWorkAdvance = (request.type as string) === 'WORK_ADVANCE' || meta?.requestType === 'WORK_ADVANCE';
+  const isFinancial = request.type === 'ADVANCE' || request.type === 'EXPENSE' || request.type === 'PURCHASE' || isWorkAdvance;
   const isNonVatOver2M = isFinancial && request.type === 'EXPENSE' && !meta.hasVat && amount > 2000000;
   const isCompensatory = (request.type as string) === 'COMPENSATORY_WORK' ||
     Boolean(request.title?.includes('[LÀM BÙ]')) ||
@@ -724,9 +726,11 @@ export function LeaderApprovalScreen() {
       if (isHr || isAdmin) {
         canActOnCurrentStage = true;
       } else {
-        waitingStageDescription = isPurchase
-          ? 'Trưởng bộ phận đã duyệt. Đang chờ HR đối chứng báo giá & cung cấp STK nhận tiền.'
-          : 'Trưởng bộ phận đã duyệt. Đang chờ HR đối chứng hồ sơ.';
+        waitingStageDescription = isWorkAdvance
+          ? 'Leader phòng ban đã đề xuất. Đang chờ Leader HR phê duyệt.'
+          : isPurchase
+            ? 'Trưởng bộ phận đã duyệt. Đang chờ HR đối chứng báo giá & cung cấp STK nhận tiền.'
+            : 'Trưởng bộ phận đã duyệt. Đang chờ HR đối chứng hồ sơ.';
       }
     } else if (stage === 'PENDING_ADMIN') {
       if (isAdmin) {
@@ -741,13 +745,17 @@ export function LeaderApprovalScreen() {
         canActOnCurrentStage = true;
       } else if (isAccountant) {
         canActOnCurrentStage = false;
-        waitingStageDescription = isPurchase
-          ? 'Đang chờ Kế toán trưởng phê duyệt và chuyển tiền mua hàng cho HR.'
-          : 'Đơn đã duyệt các bước trước. Đang chờ Kế toán trưởng phê duyệt và giải ngân.';
+        waitingStageDescription = isWorkAdvance
+          ? 'Leader HR đã duyệt. Đang chờ Leader Kế toán phê duyệt.'
+          : isPurchase
+            ? 'Đang chờ Kế toán trưởng phê duyệt và chuyển tiền mua hàng cho HR.'
+            : 'Đơn đã duyệt các bước trước. Đang chờ Kế toán trưởng phê duyệt và giải ngân.';
       } else {
-        waitingStageDescription = isPurchase
-          ? 'Đang chờ Kế toán trưởng chuyển tiền mua hàng cho HR.'
-          : 'Đơn đã được duyệt. Đang chờ Kế toán trưởng thực hiện giải ngân.';
+        waitingStageDescription = isWorkAdvance
+          ? 'Leader HR đã duyệt. Đang chờ Leader Kế toán phê duyệt.'
+          : isPurchase
+            ? 'Đang chờ Kế toán trưởng chuyển tiền mua hàng cho HR.'
+            : 'Đơn đã được duyệt. Đang chờ Kế toán trưởng thực hiện giải ngân.';
       }
     } else if (stage === 'REJECTED_TO_HR') {
       if (isHr || isAdmin) {
@@ -1254,6 +1262,27 @@ export function LeaderApprovalScreen() {
                 </Text>
               </View>
             ) : null}
+          </View>
+        )}
+
+        {/* GIẤY ĐỀ NGHỊ TẠM ỨNG CHI PHÍ (MẪU 01) */}
+        {isWorkAdvance && (
+          <View style={{ marginBottom: 14 }}>
+            <WorkAdvanceForm01View
+              proposerName={String(meta.proposerName || userName)}
+              departmentName={String(meta.departmentName || userDept)}
+              purpose={String(meta.purpose || request.content || '')}
+              amount={amount}
+              amountInWords={meta.amountInWords ? String(meta.amountInWords) : undefined}
+              expectedUseTime={meta.expectedUseTime ? String(meta.expectedUseTime) : undefined}
+              settlementDeadline={meta.settlementDeadline ? String(meta.settlementDeadline) : undefined}
+              bankAccount={meta.bankAccount ? String(meta.bankAccount) : undefined}
+              bankName={meta.bankName ? String(meta.bankName) : undefined}
+              createdAt={request.createdAt}
+              status={request.status}
+              stage={stage}
+              approvalSteps={approvalSteps}
+            />
           </View>
         )}
 
@@ -1920,6 +1949,41 @@ export function LeaderApprovalScreen() {
                   )}
                 </Pressable>
               </View>
+            ) : isWorkAdvance ? (
+              <View style={styles.actionButtonsRow}>
+                <Pressable 
+                  style={[styles.rejectBtnModern, (rejectMutation.isPending || approveMutation.isPending) && { opacity: 0.5 }]} 
+                  onPress={() => setIsRejectModalOpen(true)}
+                  disabled={rejectMutation.isPending || approveMutation.isPending}
+                >
+                  <Text style={styles.rejectBtnModernText}>Hủy</Text>
+                </Pressable>
+
+                <Pressable 
+                  style={[styles.approveBtnModern, { flex: 1.6 }, (approveMutation.isPending || rejectMutation.isPending) && { opacity: 0.5 }]} 
+                  onPress={() => {
+                    if (stage === 'PENDING_ACCOUNTANT' || stage === 'PENDING_DISBURSEMENT') {
+                      if (comment.trim() && !disburseNote.trim()) {
+                        setDisburseNote(comment.trim());
+                      }
+                      setIsDisburseModalOpen(true);
+                    } else {
+                      handleApprove();
+                    }
+                  }}
+                  disabled={approveMutation.isPending || rejectMutation.isPending}
+                >
+                  {approveMutation.isPending ? <ActivityIndicator color="#fff" /> : (
+                    <Text style={styles.approveBtnModernText}>
+                      {stage === 'PENDING_HR'
+                        ? 'Duyệt & Chuyển Leader Kế toán'
+                        : stage === 'PENDING_ACCOUNTANT' || stage === 'PENDING_DISBURSEMENT'
+                          ? 'Duyệt & Giải ngân'
+                          : 'Duyệt đề nghị'}
+                    </Text>
+                  )}
+                </Pressable>
+              </View>
             ) : request.type === 'PURCHASE' ? (
               stage === 'PENDING_HR_PURCHASE' ? (
                 <View style={styles.actionButtonsRow}>
@@ -2219,6 +2283,19 @@ export function LeaderApprovalScreen() {
                       STK: {meta.hrBank.bankAccount} · Ngân hàng: {meta.hrBank.bankName}
                     </Text>
                   </View>
+                ) : isWorkAdvance && (meta.proposerName || meta.bankAccount || meta.bankName) ? (
+                  <View style={styles.disburseRecipientWrap}>
+                    <Text style={styles.disburseRecipientName}>
+                      Người đề nghị: {meta.proposerName || userName}
+                    </Text>
+                    {(meta.bankAccount || meta.bankName) ? (
+                      <Text style={styles.disburseRecipientBank}>
+                        {[meta.bankAccount ? `STK: ${meta.bankAccount}` : '', meta.bankName ? `Ngân hàng: ${meta.bankName}` : '']
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </Text>
+                    ) : null}
+                  </View>
                 ) : (meta.beneficiaryName || meta.beneficiaryAccount || meta.beneficiaryBank) ? (
                   <View style={styles.disburseRecipientWrap}>
                     {meta.beneficiaryName ? (
@@ -2293,10 +2370,10 @@ export function LeaderApprovalScreen() {
 
               {/* Note Input */}
               <View style={{ marginTop: 12 }}>
-                <Text style={styles.modalInputLabel}>Ghi chú giải ngân (Tùy chọn)</Text>
+                <Text style={styles.modalInputLabel}>Ghi chú</Text>
                 <TextInput
-                  style={[styles.modalTextInput, { minHeight: 50 }]}
-                  placeholder="Nhập ghi chú thêm nếu có..."
+                  style={[styles.modalTextInput, { minHeight: 72 }]}
+                  placeholder="Nhập ghi chú thanh toán / giải ngân..."
                   placeholderTextColor="#94A3B8"
                   multiline
                   value={disburseNote}

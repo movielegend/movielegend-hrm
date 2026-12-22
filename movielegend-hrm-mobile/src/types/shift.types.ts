@@ -23,6 +23,14 @@ export interface Shift {
   deletedAt?: string | null;
 }
 
+export interface LiveChannel {
+  id: string;
+  liveCreatorId: string;
+  name: string;
+  tiktokHandle?: string | null;
+  isActive?: boolean;
+}
+
 export interface ShiftAssignment {
   id: string;
   userId: string;
@@ -31,6 +39,10 @@ export interface ShiftAssignment {
   workDate: string;
   status: 'ASSIGNED' | 'CANCELLED';
   assignedByUserId?: string | null;
+  liveChannelId?: string | null;
+  liveCreatorId?: string | null;
+  liveChannelName?: string | null;
+  liveChannel?: LiveChannel | null;
   createdAt?: string;
   updatedAt?: string;
   shift?: Shift;
@@ -67,6 +79,8 @@ export interface AssignShiftPayload {
   departmentId: string;
   shiftId: string;
   workDate: string;
+  liveChannelId?: string;
+  liveCreatorId?: string;
   allowOverwrite?: boolean;
   reason?: string;
 }
@@ -76,6 +90,8 @@ export interface AssignShiftBatchPayload {
   departmentId: string;
   shiftId: string;
   dates: string[];
+  liveChannelId?: string;
+  liveCreatorId?: string;
   allowOverwrite?: boolean;
   reason?: string;
 }
