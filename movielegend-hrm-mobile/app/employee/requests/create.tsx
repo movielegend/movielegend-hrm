@@ -277,6 +277,7 @@ export default function CreateRequestScreen() {
   const [shift, setShift] = useState<Shift | null>(null);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [attachedDoc, setAttachedDoc] = useState<{ uri: string; name: string; mimeType: string } | null>(null);
+  const [otImages, setOtImages] = useState<string[]>([]);
   const [hasVat, setHasVat] = useState(false);
   const [showVatModal, setShowVatModal] = useState(false);
 
@@ -406,6 +407,7 @@ export default function CreateRequestScreen() {
   const [showExplanationTypeModal, setShowExplanationTypeModal] = useState(false);
   const [showEmployeeModal, setShowEmployeeModal] = useState(false);
   const [isFullScreenPhoto, setIsFullScreenPhoto] = useState(false);
+  const [fullScreenPhotoUri, setFullScreenPhotoUri] = useState<string | null>(null);
   const [apiShifts, setApiShifts] = useState<Shift[]>([]);
   const [mySchedule, setMySchedule] = useState<ShiftAssignment[]>([]);
   const [isLoadingSchedule, setIsLoadingSchedule] = useState(false);
@@ -829,6 +831,43 @@ export default function CreateRequestScreen() {
     }
   };
 
+  const handleTakeOtPhoto = async () => {
+    const hasPermission = await requestCameraPermissionWithFallback();
+    if (!hasPermission) return;
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 0.7,
+    });
+    if (!result.canceled && result.assets && result.assets.length > 0 && result.assets[0]?.uri) {
+      const uri = result.assets[0].uri;
+      setOtImages(prev => [...prev, uri]);
+    }
+  };
+
+  const handlePickOtImages = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsMultipleSelection: true,
+        quality: 0.8,
+      });
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        const pickedUris = result.assets
+          .map(asset => asset?.uri)
+          .filter((uri): uri is string => Boolean(uri));
+        if (pickedUris.length > 0) {
+          setOtImages(prev => [...prev, ...pickedUris]);
+        }
+      }
+    } catch (err) {
+      console.log('Pick OT images error:', err);
+      showAlert('Lỗi', 'Không thể chọn ảnh từ máy.');
+    }
+  };
+
+  const handleRemoveOtImage = (index: number) => {
+    setOtImages(prev => prev.filter((_, idx) => idx !== index));
+  };
   const handlePickTripImages = async () => {
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
@@ -1346,15 +1385,6 @@ export default function CreateRequestScreen() {
         showAlert('Lỗi', 'Vui lòng nhập đầy đủ thông tin Loại nghỉ, Ngày nghỉ');
         return;
       }
-      if (leaveDurationType !== 'Nhiều ngày') {
-        if (assignedShiftsForDate.length === 0) {
-          showAlert(
-            'Không có ca làm việc',
-            `Bạn không có ca làm việc vào ngày ${formatDate(fromDate)}. Đây là ngày nghỉ (OFF), bạn không cần tạo đơn xin nghỉ phép.`
-          );
-          return;
-        }
-      }
       if (leaveDurationType === 'Nhiều ngày') {
         if (!toDate) {
           showAlert('Lỗi', 'Vui lòng chọn Ngày kết thúc');
@@ -1381,15 +1411,6 @@ export default function CreateRequestScreen() {
 
         const leaveStart = new Date(fromDate);
         leaveStart.setHours(startTime.getHours(), startTime.getMinutes(), 0, 0);
-
-        const now = new Date();
-        const diffMinutes = (leaveStart.getTime() - now.getTime()) / (1000 * 60);
-
-        if (diffMinutes < 180) {
-          showAlert('Chưa đủ điều kiện', 'Đối với hình thức nghỉ theo giờ, bạn phải tạo đơn trước thời điểm bắt đầu nghỉ ít nhất 3 tiếng.');
-          return;
-        }
-
         const leaveEnd = new Date(fromDate);
         leaveEnd.setHours(endTime.getHours(), endTime.getMinutes(), 0, 0);
         if (leaveEnd.getTime() <= leaveStart.getTime()) {
@@ -1397,44 +1418,6 @@ export default function CreateRequestScreen() {
           return;
         }
       } else {
-        // Nghỉ theo ngày: "Trong ngày", "1/2 ngày", "Nửa ngày", "Nhiều ngày"
-        let totalDays = 1;
-        if (leaveDurationType === 'Nhiều ngày' && toDate) {
-          const fromD = new Date(fromDate);
-          fromD.setHours(0, 0, 0, 0);
-          const toD = new Date(toDate);
-          toD.setHours(0, 0, 0, 0);
-          totalDays = Math.max(1, Math.round((toD.getTime() - fromD.getTime()) / (1000 * 60 * 60 * 24)) + 1);
-        }
-
-        const leaveStart = new Date(fromDate);
-        if (startTime) {
-          leaveStart.setHours(startTime.getHours(), startTime.getMinutes(), 0, 0);
-        } else {
-          leaveStart.setHours(8, 0, 0, 0);
-        }
-
-        const now = new Date();
-        const diffHours = (leaveStart.getTime() - now.getTime()) / (1000 * 60 * 60);
-
-        if (totalDays >= 2) {
-          if (diffHours < 72) {
-            showAlert(
-              'Chưa đủ điều kiện',
-              'Đối với đơn xin nghỉ từ 2 ngày trở lên, bạn phải tạo đơn trước ngày bắt đầu nghỉ ít nhất 3 ngày (72 tiếng).'
-            );
-            return;
-          }
-        } else {
-          if (diffHours < 24) {
-            showAlert(
-              'Chưa đủ điều kiện',
-              'Đối với đơn xin nghỉ 1 ngày (hoặc nửa ngày), bạn phải tạo đơn trước thời điểm bắt đầu nghỉ ít nhất 24 tiếng (1 ngày).'
-            );
-            return;
-          }
-        }
-
         if (handoverEmployee && (handoverEmployee.id === user?.id || (handoverEmployee as any).userId === user?.id)) {
           showAlert('Không hợp lệ', 'Người bàn giao công việc không thể là chính bản thân bạn. Vui lòng chọn một đồng nghiệp khác trong phòng ban.');
           return;
@@ -1665,6 +1648,28 @@ export default function CreateRequestScreen() {
 
       const uploadedFileEntry = uploadedUrl ? [{ url: uploadedUrl, name: uploadedFileName || 'Tài liệu đính kèm' }] : undefined;
 
+      let otUploadedUrls: string[] = [];
+      if (isOvertime && otImages.length > 0) {
+        try {
+          otUploadedUrls = await Promise.all(
+            otImages.map(async (uri, idx) => {
+              const res = await uploadFile({
+                uri,
+                name: `ot_proof_${Date.now()}_${idx}.jpg`,
+                mimeType: 'image/jpeg',
+                purpose: 'EMPLOYEE_DOCUMENT',
+              });
+              return res.fileUrl;
+            })
+          );
+        } catch (uploadErr) {
+          console.log('Upload OT images error', uploadErr);
+          showAlert('Lỗi', 'Không thể tải ảnh minh chứng OT lên. Vui lòng thử lại.');
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
       const attachmentMetadata = {
         ...(uploadedUrl ? { image: uploadedUrl, images: [uploadedUrl], files: uploadedFileEntry } : {}),
         ...(isAdvance ? {
@@ -1722,6 +1727,7 @@ export default function CreateRequestScreen() {
           proposedPercent: otProposedPercent || 100,
           percent: otProposedPercent || 100,
           rate: (otProposedPercent || 100) / 100,
+          ...(otUploadedUrls.length > 0 ? { images: otUploadedUrls, image: otUploadedUrls[0] } : {}),
           ...(startTime ? { startTimeStr: `${String(startTime.getHours()).padStart(2, '0')}:${String(startTime.getMinutes()).padStart(2, '0')}` } : {}),
           ...(endTime ? { endTimeStr: `${String(endTime.getHours()).padStart(2, '0')}:${String(endTime.getMinutes()).padStart(2, '0')}` } : {}),
           ...(otDuration ? {
@@ -2804,25 +2810,6 @@ export default function CreateRequestScreen() {
                 </>
               )}
 
-              {fromDate && leaveDurationType !== 'Nhiều ngày' && assignedShiftsForDate.length === 0 && (
-                <View style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  backgroundColor: '#FEF2F2',
-                  borderWidth: 1,
-                  borderColor: '#FCA5A5',
-                  borderRadius: 8,
-                  paddingHorizontal: 12,
-                  paddingVertical: 9,
-                  marginBottom: 14,
-                  gap: 8,
-                }}>
-                  <MaterialCommunityIcons name="alert-circle-outline" size={18} color="#EF4444" />
-                  <Text style={{ flex: 1, fontSize: 12, color: '#DC2626', lineHeight: 17 }}>
-                    Ngày {formatDate(fromDate)} bạn không có ca làm việc (Ngày OFF / Chủ Nhật). Bạn không cần tạo đơn xin nghỉ phép vào ngày này.
-                  </Text>
-                </View>
-              )}
 
               {/* Người bàn giao */}
               <View style={styles.formItem}>
@@ -3193,24 +3180,31 @@ export default function CreateRequestScreen() {
                 </View>
               </View>
 
-              {/* Ảnh / Tệp minh chứng (Tùy chọn) */}
+              {/* Ảnh / Tệp minh chứng (Tùy chọn - Hỗ trợ nhiều ảnh) */}
               <View style={styles.formItem}>
-                <Text style={styles.formLabel}>Ảnh minh chứng (Tùy chọn)</Text>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <Text style={[styles.formLabel, { marginBottom: 0 }]}>Ảnh minh chứng (Tùy chọn)</Text>
+                  {otImages.length > 0 && (
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#10B981' }}>
+                      Đã chọn {otImages.length} ảnh
+                    </Text>
+                  )}
+                </View>
                 <View style={{ flexDirection: 'row', gap: 10 }}>
                   <Pressable 
-                    style={[styles.expenseProofBtn, photoUri && styles.expenseProofBtnActive]} 
-                    onPress={handlePickPhoto}
+                    style={[styles.expenseProofBtn, otImages.length > 0 && styles.expenseProofBtnActive]} 
+                    onPress={handlePickOtImages}
                   >
                     <MaterialCommunityIcons 
-                      name={photoUri ? "check-circle" : "file-image-outline"} 
+                      name={otImages.length > 0 ? "check-circle" : "image-multiple-outline"} 
                       size={20} 
-                      color={photoUri ? "#102739" : "#475569"} 
+                      color={otImages.length > 0 ? "#102739" : "#475569"} 
                     />
-                    <Text style={[styles.expenseProofBtnText, photoUri && styles.expenseProofBtnTextActive]}>
-                      Chọn từ máy
+                    <Text style={[styles.expenseProofBtnText, otImages.length > 0 && styles.expenseProofBtnTextActive]}>
+                      Chọn nhiều ảnh
                     </Text>
                   </Pressable>
-                  <Pressable style={styles.expenseProofBtn} onPress={handleTakePhoto}>
+                  <Pressable style={styles.expenseProofBtn} onPress={handleTakeOtPhoto}>
                     <MaterialCommunityIcons 
                       name="camera-outline" 
                       size={20} 
@@ -3220,15 +3214,35 @@ export default function CreateRequestScreen() {
                   </Pressable>
                 </View>
 
-                {photoUri && (
-                  <View style={styles.photoPreviewWrap}>
-                    <TouchableOpacity onPress={() => setIsFullScreenPhoto(true)} style={{ width: '100%', height: '100%' }}>
-                      <Image source={{ uri: photoUri }} style={styles.photoPreview} />
-                    </TouchableOpacity>
-                    <TouchableOpacity style={styles.removePhotoBtn} onPress={() => setPhotoUri(null)}>
-                      <MaterialCommunityIcons name="close" size={16} color="#fff" />
-                    </TouchableOpacity>
-                  </View>
+                {otImages.length > 0 && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ flexDirection: 'row', gap: 10, paddingTop: 12 }}
+                  >
+                    {otImages.map((uri, idx) => (
+                      <View
+                        key={`${uri}_${idx}`}
+                        style={[styles.photoPreviewWrap, { width: 108, height: 108, marginTop: 0 }]}
+                      >
+                        <TouchableOpacity
+                          onPress={() => {
+                            setFullScreenPhotoUri(uri);
+                            setIsFullScreenPhoto(true);
+                          }}
+                          style={{ width: '100%', height: '100%' }}
+                        >
+                          <Image source={{ uri }} style={styles.photoPreview} />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.removePhotoBtn}
+                          onPress={() => handleRemoveOtImage(idx)}
+                        >
+                          <MaterialCommunityIcons name="close" size={16} color="#fff" />
+                        </TouchableOpacity>
+                      </View>
+                    ))}
+                  </ScrollView>
                 )}
               </View>
             </>
@@ -4284,12 +4298,18 @@ export default function CreateRequestScreen() {
       {/* Full Screen Photo Modal */}
       <Modal visible={isFullScreenPhoto} transparent animationType="fade">
         <View style={styles.fullScreenOverlay}>
-          <Pressable style={styles.fullScreenCloseBtn} onPress={() => setIsFullScreenPhoto(false)}>
+          <Pressable
+            style={styles.fullScreenCloseBtn}
+            onPress={() => {
+              setIsFullScreenPhoto(false);
+              setFullScreenPhotoUri(null);
+            }}
+          >
             <MaterialCommunityIcons name="close" size={28} color="#fff" />
           </Pressable>
-          {photoUri && (
+          {(fullScreenPhotoUri || photoUri) && (
             <Image 
-              source={{ uri: photoUri }} 
+              source={{ uri: (fullScreenPhotoUri || photoUri) as string }} 
               style={styles.fullScreenImage} 
             />
           )}

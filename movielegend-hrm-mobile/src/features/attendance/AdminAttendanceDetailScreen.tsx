@@ -265,6 +265,58 @@ export function AdminAttendanceDetailScreen() {
             </View>
           </View>
         )}
+
+        {/* Card 8: Thuộc tính & Ảnh minh chứng phòng Live */}
+        {(() => {
+          const deptName = (detail.department?.name || detail.shiftAssignment?.department?.name || '').toLowerCase();
+          const deptCode = (detail.department?.code || detail.shiftAssignment?.department?.code || '').toLowerCase();
+          const isLiveDept = deptName.includes('live') || deptCode.includes('live');
+          const proofPhotos = (detail.liveProofPhotos || [])
+            .map((p) => getAbsoluteImageUrl(p.file?.fileUrl))
+            .filter((u): u is string => Boolean(u));
+
+          if (!isLiveDept && proofPhotos.length === 0) return null;
+
+          const workedMins =
+            detail.checkInAt && detail.checkOutAt
+              ? Math.max(0, Math.floor((new Date(detail.checkOutAt).getTime() - new Date(detail.checkInAt).getTime()) / 60000))
+              : null;
+          const workedText =
+            workedMins !== null
+              ? `${Math.floor(workedMins / 60)}h ${String(workedMins % 60).padStart(2, '0')}p`
+              : null;
+          const isEnough = workedMins !== null ? workedMins >= 290 : null;
+
+          return (
+            <View style={styles.liveCard}>
+              <View style={styles.liveCardHeader}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Ionicons name="videocam-outline" size={20} color="#0F766E" />
+                  <Text style={styles.liveCardTitle}>Minh chứng phiên Live</Text>
+                </View>
+                {workedText !== null && (
+                  <View style={[styles.liveStatusPill, { backgroundColor: isEnough ? '#DCFCE7' : '#FEF3C7' }]}>
+                    <Text style={[styles.liveStatusPillText, { color: isEnough ? '#15803D' : '#B45309' }]}>
+                      {workedText} {isEnough ? '· Đủ công' : '· Chưa đủ 4h50p'}
+                    </Text>
+                  </View>
+                )}
+              </View>
+
+              {proofPhotos.length > 0 ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.livePhotoList}>
+                  {proofPhotos.map((uri, idx) => (
+                    <Pressable key={`${uri}_${idx}`} onPress={() => setSelectedImage(uri)} style={styles.livePhotoItem}>
+                      <Image source={{ uri }} style={styles.livePhotoThumb} />
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              ) : (
+                <Text style={styles.liveEmptyText}>Chưa có ảnh minh chứng ca Live được tải lên</Text>
+              )}
+            </View>
+          );
+        })()}
       </ScrollView>
 
       {/* Fullscreen Image Modal */}
@@ -587,6 +639,58 @@ const styles = StyleSheet.create({
     color: '#78350F',
     marginTop: 3,
     lineHeight: 19,
+  },
+  liveCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#CCFBF1',
+    marginTop: 12,
+  },
+  liveCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  liveCardTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  liveStatusPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  liveStatusPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  livePhotoList: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  livePhotoItem: {
+    width: 104,
+    height: 104,
+    borderRadius: 12,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  livePhotoThumb: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'cover',
+  },
+  liveEmptyText: {
+    fontSize: 13,
+    color: '#64748B',
+    fontStyle: 'italic',
   },
   imageModalOverlay: {
     flex: 1,

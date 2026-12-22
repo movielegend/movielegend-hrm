@@ -26,6 +26,11 @@ export interface AttendanceRecord {
   checkOutLongitude?: string | number | null;
   status: AttendanceStatus;
   notes?: string | null;
+  department?: {
+    id: string;
+    name: string;
+    code?: string | null;
+  } | null;
   createdAt?: string;
   updatedAt?: string;
   user?: EmployeeUser;
@@ -34,6 +39,16 @@ export interface AttendanceRecord {
     fileId: string;
     fileUrl: string;
   } | null;
+  liveProofPhotos?: Array<{
+    id: string;
+    fileId: string;
+    file?: {
+      id: string;
+      fileUrl: string;
+      mimeType?: string;
+      size?: number;
+    } | null;
+  }>;
 }
 
 export interface CheckInPayload {
@@ -57,6 +72,7 @@ export interface CheckOutPayload {
   faceImage?: string;
   accuracy?: number;
   earlyCheckoutReason?: string;
+  liveProofFileIds?: string[];
 }
 
 export interface AttendanceAdjustmentPayload {

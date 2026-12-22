@@ -63,6 +63,14 @@ export function calculateCompanyLatePenalty(lateMinutes: number): { amount: numb
   return { amount: 300000, level: 5 };
 }
 
+/**
+ * Các ngày đóng tạm quy định tối thiểu 4h50p (290 phút) cho phòng Live.
+ * Tự động mở lại bình thường từ thứ Hai tuần tới (2026-12-21).
+ */
+export function isLiveMinExemptDate(dateStr: string): boolean {
+  return dateStr === '2026-12-14' || (dateStr >= '2026-12-17' && dateStr <= '2026-12-20');
+}
+
 @Injectable()
 export class AttendanceService {
   constructor(
@@ -467,13 +475,18 @@ export class AttendanceService {
 
     const workedMinutes = this.minutesBetween(record.checkInAt, now);
     const earlyCheckoutReason = dto.earlyCheckoutReason?.trim();
-    const LIVE_MIN_SHIFT_MINUTES = 4 * 60 + 55; // 295 phút (4 giờ 55 phút)
-    if (isLiveDepartment && workedMinutes < LIVE_MIN_SHIFT_MINUTES && !earlyCheckoutReason) {
+    const LIVE_MIN_SHIFT_MINUTES = 4 * 60 + 50; // 290 phút (4 giờ 50 phút)
+    const recordWorkDateStr = record.workDate.toISOString().slice(0, 10);
+    const currentVnDateStr = this.businessTime.businessDateString(now);
+    const isLiveMinExempt = isLiveMinExemptDate(recordWorkDateStr) || isLiveMinExemptDate(currentVnDateStr);
+    if (!isLiveMinExempt && isLiveDepartment && workedMinutes < LIVE_MIN_SHIFT_MINUTES && !earlyCheckoutReason) {
       throw badRequest(
         'EARLY_CHECKOUT_REASON_REQUIRED',
-        'Nhân sự phòng Live làm chưa đủ 4 giờ 55 phút. Vui lòng nhập lý do ra ca sớm trước khi check-out.'
+        'Nhân sự phòng Live làm chưa đủ 4 giờ 50 phút. Vui lòng nhập lý do ra ca sớm trước khi check-out.'
       );
     }
+
+    const liveProofFileIds = Array.from(new Set((dto.liveProofFileIds || []).filter(Boolean)));
 
     let photo = dto.photoFileId ? await this.validateAttendancePhoto(dto.photoFileId, actor.userId) : null;
     let faceImage = photo?.fileUrl ?? dto.faceImage;
@@ -559,6 +572,37 @@ export class AttendanceService {
         },
       });
       if (updated.count === 0) throw conflict('ALREADY_CHECKED_OUT', 'Bảng công đã checkout');
+
+      if (liveProofFileIds.length > 0) {
+        const validProofFiles = await tx.uploadedFile.findMany({
+          where: {
+            id: { in: liveProofFileIds },
+            uploadedById: actor.userId,
+            deletedAt: null,
+          },
+          select: { id: true },
+        });
+        if (validProofFiles.length !== liveProofFileIds.length) {
+          throw badRequest('ATTENDANCE_PHOTO_INVALID', 'Một hoặc nhiều ảnh minh chứng ca Live không hợp lệ.');
+        }
+
+        await tx.uploadedFile.updateMany({
+          where: {
+            id: { in: liveProofFileIds },
+            status: UploadedFileStatus.TEMPORARY,
+            uploadedById: actor.userId,
+            deletedAt: null,
+          },
+          data: { status: UploadedFileStatus.ATTACHED },
+        });
+
+        await tx.attendanceProofPhoto.createMany({
+          data: liveProofFileIds.map((fileId) => ({
+            attendanceRecordId: record.id,
+            fileId,
+          })),
+        });
+      }
 
       // Tự động dọn dẹp các ca cũ của ngày trước bị quên check-out -> gán MISSING và GIỮ NGUYÊN checkOutAt: null
       await tx.attendanceRecord.updateMany({
@@ -686,7 +730,8 @@ export class AttendanceService {
   }
 
   async current(actor: AuthenticatedUser) {
-    const today = this.businessTime.startOfBusinessDate(this.businessTime.businessDateString());
+    const todayVnStr = this.businessTime.businessDateString();
+    const today = this.businessTime.startOfBusinessDate(todayVnStr);
     const yesterday = this.businessTime.addDays(today, -1);
 
     // Kiểm tra xem nhân sự có thuộc phòng Live không
@@ -710,10 +755,12 @@ export class AttendanceService {
         orderBy: { checkInAt: 'desc' },
       });
       if (openRecord) {
+        const recDateStr = openRecord.workDate.toISOString().slice(0, 10);
         return {
           state: this.stateFor(openRecord),
           attendance: this.toAttendanceSummary(openRecord),
           isLiveDepartment: isLive,
+          isLiveMinExempt: isLiveMinExemptDate(recDateStr) || isLiveMinExemptDate(todayVnStr),
         };
       }
     }
@@ -954,12 +1001,37 @@ export class AttendanceService {
             checkOutAt: adjustment.attendanceRecord.checkOutAt,
           }
         : null;
-      if (adjustment.attendanceRecordId) {
+      if (adjustment.attendanceRecordId && adjustment.attendanceRecord) {
+        const existingRec = adjustment.attendanceRecord;
+        const reqIn = adjustment.requestedCheckInAt;
+        const reqOut = adjustment.requestedCheckOutAt;
+        const shouldMoveTapToCheckOut = Boolean(
+          reqIn &&
+          !reqOut &&
+          !existingRec.checkOutAt &&
+          existingRec.checkInAt &&
+          existingRec.checkInAt.getTime() - reqIn.getTime() >= 2 * 60 * 60 * 1000
+        );
+        const willHaveCheckOut = Boolean(reqOut || existingRec.checkOutAt || shouldMoveTapToCheckOut);
         await tx.attendanceRecord.update({
           where: { id: adjustment.attendanceRecordId },
           data: {
-            checkInAt: adjustment.requestedCheckInAt ?? undefined,
-            checkOutAt: adjustment.requestedCheckOutAt ?? undefined,
+            checkInAt: reqIn ?? undefined,
+            checkOutAt: reqOut ?? (shouldMoveTapToCheckOut ? existingRec.checkInAt : undefined),
+            ...(reqIn ? {
+              lateMinutes: 0,
+              latePenaltyLevel: null,
+              latePenaltyAmount: null,
+              latePenaltyWorkDays: null,
+              isUnplannedOt: false,
+            } : {}),
+            ...(shouldMoveTapToCheckOut ? {
+              checkOutPhotoFileId: existingRec.checkOutPhotoFileId ?? existingRec.photoFileId,
+              checkOutLatitude: existingRec.checkOutLatitude ?? existingRec.checkInLatitude,
+              checkOutLongitude: existingRec.checkOutLongitude ?? existingRec.checkInLongitude,
+              checkOutIp: existingRec.checkOutIp ?? existingRec.checkInIp,
+            } : {}),
+            ...(willHaveCheckOut ? { status: AttendanceStatus.ADJUSTED, notes: null } : {}),
           },
         });
       }
@@ -1227,8 +1299,22 @@ export class AttendanceService {
   private attendanceInclude() {
     return {
       verifications: true,
+      department: {
+        select: { id: true, name: true, code: true },
+      },
       photoFile: {
         select: { id: true, fileUrl: true, mimeType: true, size: true },
+      },
+      checkOutPhotoFile: {
+        select: { id: true, fileUrl: true, mimeType: true, size: true },
+      },
+      liveProofPhotos: {
+        include: {
+          file: {
+            select: { id: true, fileUrl: true, mimeType: true, size: true },
+          },
+        },
+        orderBy: { createdAt: 'asc' as const },
       },
       adjustments: {
         select: {
@@ -1416,8 +1502,10 @@ export class AttendanceService {
       checkOutAt: record.checkOutAt,
       status: record.status,
       notes: record.notes,
+      department: (record as any).department ?? null,
       shiftAssignment: record.shiftAssignment,
       photo: record.photoFile ? { fileId: record.photoFile.id, fileUrl: record.photoFile.fileUrl } : null,
+      liveProofPhotos: (record as any).liveProofPhotos ?? [],
       user: (record as any).user,
     };
   }
@@ -1905,17 +1993,17 @@ export class AttendanceService {
           dayNotes = 'Quên check-out (0 công)';
         } else if (hasValidRecordCheckOut) {
           if (isLiveDepartment) {
-            // Tính công dựa trên giờ chính thức sau khi trừ phần OT giao nhau (ngưỡng >= 295 phút = 4h55p)
+            // Tính công dựa trên giờ chính thức sau khi trừ phần OT giao nhau (ngưỡng >= 290 phút = 4h50p; miễn tạm 14/12 và 17-20/12/2026)
             const rawOfficialForCong = Math.min(dayLiveValidMinutes, 300);
             const rawSurplusForCong = Math.max(0, dayLiveValidMinutes - 300);
             const otExcessForCong = Math.max(0, dayOverlapOtMinutes - rawSurplusForCong);
             const finalOfficialForCong = Math.max(0, rawOfficialForCong - otExcessForCong);
-            if (finalOfficialForCong >= 295) {
+            if (isLiveMinExemptDate(dStr) || finalOfficialForCong >= 290) {
               actualWorkingDays += 1;
             } else {
               const h = Math.floor(finalOfficialForCong / 60);
               const m = finalOfficialForCong % 60;
-              const liveNote = `Chưa đủ 4h55p ca Live (${h}h${String(m).padStart(2, '0')}p / 4h55p - 0 công)`;
+              const liveNote = `Chưa đủ 4h50p ca Live (${h}h${String(m).padStart(2, '0')}p / 4h50p - 0 công)`;
               dayNotes = dayNotes ? `${dayNotes} | ${liveNote}` : liveNote;
             }
           } else {

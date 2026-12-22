@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useState, useCallback, useEffect, useRef, useMemo, type ReactNode } from 'react';
 import {
   FlatList,
@@ -43,6 +43,7 @@ import {
   useApprovePost,
   useNewsfeedPost,
   useCreatePost,
+  useUpdatePost,
   useLikePost,
   useAddComment,
   useReactComment,
@@ -443,6 +444,7 @@ export function NewsfeedDetailScreen({ postId, canModerate = false }: { postId: 
   const commentInputRef = useRef<TextInput>(null);
   const insets = useSafeAreaInsets();
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+  const [headerHeight, setHeaderHeight] = useState(0);
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -579,7 +581,10 @@ export function NewsfeedDetailScreen({ postId, canModerate = false }: { postId: 
       <StatusBar barStyle="light-content" backgroundColor="#102739" translucent={false} />
 
       {/* Header Container */}
-      <View style={[newsStyles.headerWrap, { paddingTop: Math.max(insets.top, 16) + 4 }]}>
+      <View
+        style={[newsStyles.headerWrap, { paddingTop: Math.max(insets.top, 16) + 4 }]}
+        onLayout={(e) => setHeaderHeight(e.nativeEvent.layout.height)}
+      >
         <View style={newsStyles.headerRow}>
           <Pressable style={newsStyles.backBtn} onPress={() => router.back()} hitSlop={10}>
             <MaterialCommunityIcons name="chevron-left" size={28} color="#FFFFFF" />
@@ -588,6 +593,15 @@ export function NewsfeedDetailScreen({ postId, canModerate = false }: { postId: 
             <Text style={newsStyles.headerTitleInline}>Chi tiết bài đăng</Text>
             <Text style={newsStyles.headerSubtitleInline}>Bình luận & tương tác</Text>
           </View>
+          {(post.authorId === user?.id || effectiveCanModerate) && (
+            <Pressable
+              style={[newsStyles.headerIconBtn, effectiveCanModerate ? { marginRight: 8 } : undefined]}
+              onPress={() => router.push(`${roleBase(user)}/newsfeed/create?postId=${post.id}` as any)}
+              hitSlop={10}
+            >
+              <MaterialCommunityIcons name="pencil-outline" size={22} color="#FFFFFF" />
+            </Pressable>
+          )}
           {effectiveCanModerate && (
             <Pressable style={newsStyles.headerIconBtn} onPress={confirmDelete} hitSlop={10}>
               <MaterialCommunityIcons name="trash-can-outline" size={22} color="#FFFFFF" />
@@ -601,8 +615,7 @@ export function NewsfeedDetailScreen({ postId, canModerate = false }: { postId: 
         <KeyboardAvoidingView
           style={{ flex: 1 }}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
-          enabled={Platform.OS === 'ios' ? true : isKeyboardVisible}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? headerHeight : 0}
         >
           <ScrollView
             contentContainerStyle={styles.content}
@@ -786,7 +799,7 @@ export function NewsfeedDetailScreen({ postId, canModerate = false }: { postId: 
           style={[
             styles.commentInputContainer,
             {
-              marginBottom: isKeyboardVisible
+              paddingBottom: isKeyboardVisible
                 ? (Platform.OS === 'ios' ? 8 : 10)
                 : Math.max(insets.bottom, 12),
             },
@@ -824,7 +837,8 @@ export function NewsfeedDetailScreen({ postId, canModerate = false }: { postId: 
             </Pressable>
           </View>
         </View>
-      </KeyboardAvoidingView>
+        </KeyboardAvoidingView>
+      </View>
 
       {/* Floating Reaction Picker Modal */}
       <Modal
@@ -864,7 +878,6 @@ export function NewsfeedDetailScreen({ postId, canModerate = false }: { postId: 
         visible={viewerVisible}
         onRequestClose={() => setViewerVisible(false)}
       />
-      </View>
     </View>
   );
 }
@@ -873,8 +886,12 @@ export function NewsfeedDetailScreen({ postId, canModerate = false }: { postId: 
 
 export function CreatePostScreen() {
   const router = useRouter();
+  const { postId } = useLocalSearchParams<{ postId?: string }>();
+  const isEditMode = Boolean(postId);
   const insets = useSafeAreaInsets();
   const createPost = useCreatePost();
+  const updatePost = useUpdatePost();
+  const existingPostQuery = useNewsfeedPost(postId || '');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [images, setImages] = useState<string[]>([]);
@@ -882,7 +899,23 @@ export function CreatePostScreen() {
   const [uploading, setUploading] = useState(false);
   const [viewerVisible, setViewerVisible] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
+  const hydratedPostIdRef = useRef<string | null>(null);
   const { showAlert } = useAppAlert();
+
+  useEffect(() => {
+    const existing = existingPostQuery.data as any;
+    if (!isEditMode || !existing || hydratedPostIdRef.current === existing.id) return;
+    hydratedPostIdRef.current = existing.id;
+    setTitle(existing.title || '');
+    setContent(existing.content || '');
+    setImages(Array.isArray(existing.images) ? existing.images : []);
+    const layoutAttachment = Array.isArray(existing.attachments)
+      ? existing.attachments.find((a: string) => typeof a === 'string' && a.startsWith('layout:'))
+      : undefined;
+    if (layoutAttachment) {
+      setSelectedLayout(layoutAttachment.replace('layout:', '') as FacebookGridLayoutType);
+    }
+  }, [isEditMode, existingPostQuery.data]);
 
   async function pickImages() {
     let assetsToUpload: Array<{ uri: string; name: string; mimeType: string }> = [];
@@ -956,6 +989,26 @@ export function CreatePostScreen() {
       return;
     }
     try {
+      if (isEditMode && postId) {
+        const updated = await updatePost.mutateAsync({
+          postId,
+          data: {
+            title: title.trim() || '',
+            content: content.trim(),
+            images,
+            attachments: [`layout:${selectedLayout}`],
+          },
+        });
+        showAlert(
+          'Thành công',
+          updated?.status === 'PENDING'
+            ? 'Đã lưu chỉnh sửa. Bài viết đang chờ Leader/Admin duyệt lại.'
+            : 'Đã cập nhật bài đăng',
+        );
+        router.back();
+        return;
+      }
+
       await createPost.mutateAsync({
         title: title.trim() || '',
         content: content.trim(),
@@ -981,8 +1034,10 @@ export function CreatePostScreen() {
             <MaterialCommunityIcons name="chevron-left" size={28} color="#FFFFFF" />
           </Pressable>
           <View style={newsStyles.headerTextWrap}>
-            <Text style={newsStyles.headerTitleInline}>Đăng bài mới</Text>
-            <Text style={newsStyles.headerSubtitleInline}>Chia sẻ thông tin với công ty</Text>
+            <Text style={newsStyles.headerTitleInline}>{isEditMode ? 'Chỉnh sửa bài đăng' : 'Đăng bài mới'}</Text>
+            <Text style={newsStyles.headerSubtitleInline}>
+              {isEditMode ? 'Cập nhật nội dung & hình ảnh' : 'Chia sẻ thông tin với công ty'}
+            </Text>
           </View>
         </View>
       </View>
@@ -1203,17 +1258,17 @@ export function CreatePostScreen() {
             <Pressable
               style={[
                 newsStyles.primarySubmitBtn,
-                (uploading || createPost.isPending) && newsStyles.btnDisabled,
+                (uploading || createPost.isPending || updatePost.isPending) && newsStyles.btnDisabled,
               ]}
               onPress={() => void submit()}
-              disabled={uploading || createPost.isPending}
+              disabled={uploading || createPost.isPending || updatePost.isPending}
             >
-              {createPost.isPending || uploading ? (
+              {createPost.isPending || updatePost.isPending || uploading ? (
                 <ActivityIndicator color="#FFFFFF" size="small" />
               ) : (
                 <>
-                  <MaterialCommunityIcons name="send" size={18} color="#FFFFFF" />
-                  <Text style={newsStyles.primarySubmitBtnText}>Đăng bài</Text>
+                  <MaterialCommunityIcons name={isEditMode ? 'content-save-outline' : 'send'} size={18} color="#FFFFFF" />
+                  <Text style={newsStyles.primarySubmitBtnText}>{isEditMode ? 'Lưu thay đổi' : 'Đăng bài'}</Text>
                 </>
               )}
             </Pressable>
@@ -1929,18 +1984,11 @@ const styles = StyleSheet.create({
 
   // Comment input
   commentInputContainer: {
-    margin: 16,
-    marginTop: 0,
-    backgroundColor: '#fff',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 3,
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    paddingTop: 8,
+    paddingHorizontal: 12,
   },
   replyingBanner: {
     flexDirection: 'row',
@@ -1949,8 +1997,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#EFF6FF',
     paddingHorizontal: 12,
     paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: '#DBEAFE',
+    borderRadius: 10,
+    marginBottom: 8,
   },
   replyingBannerLeft: {
     flexDirection: 'row',
@@ -1967,14 +2015,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: 8,
-    padding: 8,
   },
   commentInput: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
-    borderRadius: 12,
-    paddingHorizontal: 14,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 20,
+    paddingHorizontal: 16,
     paddingVertical: 10,
+    minHeight: 40,
     fontSize: 14,
     color: colors.text,
     maxHeight: 100,

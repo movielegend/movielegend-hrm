@@ -887,6 +887,7 @@ model UploadedFile {
   attendanceCheckOutRecords AttendanceRecord[] @relation("AttendanceCheckOutPhotoFile")
   otReportPhotos            OtReportPhoto[]
   overtimeRequestPhotos     OvertimeRequestPhoto[]
+  attendanceProofPhotos     AttendanceProofPhoto[]
 
   @@index([purpose, status, createdAt])
   @@index([uploadedById])
@@ -1509,6 +1510,7 @@ model AttendanceRecord {
   checkOutPhotoFile   UploadedFile?            @relation("AttendanceCheckOutPhotoFile", fields: [checkOutPhotoFileId], references: [id], onDelete: SetNull)
   verifications       AttendanceVerification[]
   adjustments         AttendanceAdjustment[]
+  liveProofPhotos     AttendanceProofPhoto[]
 
   @@index([userId, workDate])
   @@index([userId, shiftAssignmentId])
@@ -1516,6 +1518,19 @@ model AttendanceRecord {
   @@index([checkOutPhotoFileId])
   @@index([departmentId, workDate])
   @@map("attendance_records")
+}
+
+model AttendanceProofPhoto {
+  id                 String           @id @default(uuid()) @db.Uuid
+  attendanceRecordId String           @db.Uuid
+  fileId             String           @db.Uuid
+  createdAt          DateTime         @default(now())
+  attendanceRecord   AttendanceRecord @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
+  file               UploadedFile     @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([attendanceRecordId])
+  @@index([fileId])
+  @@map("attendance_proof_photos")
 }
 
 model AttendanceVerification {

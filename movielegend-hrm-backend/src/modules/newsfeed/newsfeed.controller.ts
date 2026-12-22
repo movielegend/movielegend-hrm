@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Post, Delete, Query, UseGuards, Patch } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { NewsfeedService } from './newsfeed.service';
-import { CreateNewsfeedPostDto, CreateCommentDto, ApprovePostDto, ReactCommentDto } from './dto/newsfeed.dto';
+import { CreateNewsfeedPostDto, UpdateNewsfeedPostDto, CreateCommentDto, ApprovePostDto, ReactCommentDto } from './dto/newsfeed.dto';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
@@ -65,6 +65,12 @@ export class NewsfeedController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.newsfeedService.reactComment(user.userId, id, commentId, dto.emoji);
+  }
+
+  @ApiOperation({ summary: 'Chỉnh sửa bài đăng' })
+  @Patch(':id')
+  updatePost(@Param('id') id: string, @Body() dto: UpdateNewsfeedPostDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.newsfeedService.updatePost(id, user, dto);
   }
 
   @ApiOperation({ summary: 'Xóa bài đăng (Admin kiểm duyệt)' })

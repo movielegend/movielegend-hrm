@@ -851,6 +851,64 @@ export function AttendanceDetailScreen() {
               </View>
             </View>
           )}
+
+          {/* Step 4 / Live Proof Photos Card */}
+          {(() => {
+            const deptName = ((detail as any).department?.name || detail.shiftAssignment?.department?.name || '').toLowerCase();
+            const deptCode = ((detail as any).department?.code || detail.shiftAssignment?.department?.code || '').toLowerCase();
+            const isLiveDept = deptName.includes('live') || deptCode.includes('live');
+            const proofPhotos = (((detail as any).liveProofPhotos as any[]) || [])
+              .map((p: any) => getAbsoluteImageUrl(p.file?.fileUrl))
+              .filter((u: any): u is string => Boolean(u));
+
+            if (!isLiveDept && proofPhotos.length === 0) return null;
+
+            const workedMins =
+              detail.checkInAt && detail.checkOutAt
+                ? Math.max(0, Math.floor((new Date(detail.checkOutAt).getTime() - new Date(detail.checkInAt).getTime()) / 60000))
+                : null;
+            const workedText =
+              workedMins !== null
+                ? `${Math.floor(workedMins / 60)}h ${String(workedMins % 60).padStart(2, '0')}p`
+                : null;
+            const isEnough = workedMins !== null ? workedMins >= 290 : null;
+
+            return (
+              <View style={{ marginTop: 16, backgroundColor: '#FFFFFF', borderRadius: 18, padding: 16, borderWidth: 1, borderColor: '#CCFBF1' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Ionicons name="videocam-outline" size={20} color="#0F766E" />
+                    <Text style={{ fontSize: 15, fontWeight: '700', color: '#0F172A' }}>Minh chứng phiên Live</Text>
+                  </View>
+                  {workedText !== null && (
+                    <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: isEnough ? '#DCFCE7' : '#FEF3C7' }}>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: isEnough ? '#15803D' : '#B45309' }}>
+                        {workedText} {isEnough ? '· Đủ công' : '· Chưa đủ 4h50p'}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+
+                {proofPhotos.length > 0 ? (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: 'row', gap: 10 }}>
+                    {proofPhotos.map((uri: string, idx: number) => (
+                      <Pressable
+                        key={`${uri}_${idx}`}
+                        onPress={() => setSelectedImage(uri)}
+                        style={{ width: 104, height: 104, borderRadius: 12, overflow: 'hidden', borderWidth: 1, borderColor: '#E2E8F0' }}
+                      >
+                        <Image source={{ uri }} style={{ width: '100%', height: '100%', resizeMode: 'cover' }} />
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                ) : (
+                  <Text style={{ fontSize: 13, color: '#64748B', fontStyle: 'italic' }}>
+                    Chưa có ảnh minh chứng ca Live được tải lên
+                  </Text>
+                )}
+              </View>
+            );
+          })()}
         </ScrollView>
       </View>
 

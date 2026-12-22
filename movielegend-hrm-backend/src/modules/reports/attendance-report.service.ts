@@ -3,7 +3,7 @@ import { PrismaService } from '../../database/prisma.service';
 import { DepartmentScopeService } from '../phase2-policy/department-scope.service';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import moment from 'moment-timezone';
-import { calculateCompanyLatePenalty } from '../attendance/attendance.service';
+import { calculateCompanyLatePenalty, isLiveMinExemptDate } from '../attendance/attendance.service';
 
 @Injectable()
 export class AttendanceReportService {
@@ -513,8 +513,8 @@ export class AttendanceReportService {
                   validLiveIntervals.push({ startMs: r.checkInAt.getTime(), endMs: r.checkOutAt.getTime() });
                 }
               }
-              // Quy định phòng Live: đủ 4h55p (295 phút) tính 1 công; dưới 4h55p là 0 công
-              attendance = totalMinutes >= 295 ? 1 : 0;
+              // Quy định phòng Live: đủ 4h50p (290 phút) tính 1 công; miễn tạm trong các ngày isLiveMinExemptDate
+              attendance = (isLiveMinExemptDate(dateStr) || totalMinutes >= 290) ? 1 : 0;
             } else if (isApprovedAdjustment) {
               // Quên check-out có giải trình duyệt -> Lấy theo giờ giải trình
               checkOut = adjOutTime || null;
@@ -526,7 +526,7 @@ export class AttendanceReportService {
                 }
               }
               if (totalMinutes === 0) totalMinutes = 480;
-              attendance = totalMinutes >= 295 ? 1 : 0;
+              attendance = (isLiveMinExemptDate(dateStr) || totalMinutes >= 290) ? 1 : 0;
             } else if (isPastDate) {
               // Quên check-out không có giải trình duyệt -> Miss checkout: 0 công, 0 giờ
               isMissCheckout = true;
@@ -534,7 +534,7 @@ export class AttendanceReportService {
               attendance = 0;
               totalMinutes = 0;
             } else {
-              // Hôm nay, ca đang diễn ra (chưa check-out -> chưa đủ 5 tiếng)
+              // Hôm nay, ca đang diễn ra (chưa check-out -> chưa đủ 4 tiếng 50 phút)
               checkOut = null;
               attendance = 0;
               totalMinutes = 0;
@@ -1056,16 +1056,17 @@ export class AttendanceReportService {
         }
         if (
           isLiveDepartment &&
+          !isLiveMinExemptDate(dateStr) &&
           dayRecords.length > 0 &&
           !isMissCheckout &&
           checkOut &&
-          totalMinutes < 295 &&
+          totalMinutes < 290 &&
           !isDailyLeave &&
           !businessTrip
         ) {
           const h = Math.floor(totalMinutes / 60);
           const m = totalMinutes % 60;
-          noteParts.push(`Chưa đủ 4h55p ca Live (${h}h${String(m).padStart(2, '0')}p / 4h55p) - 0 công`);
+          noteParts.push(`Chưa đủ 4h50p ca Live (${h}h${String(m).padStart(2, '0')}p / 4h50p) - 0 công`);
         }
         const hasLiveOtForDay = Boolean(isLiveDepartment && liveOt && liveValidMins > 0);
         if (otMins > 0 && otRequest && !hasLiveOtForDay) {
@@ -1241,8 +1242,6 @@ export class AttendanceReportService {
           ot150 = 0;
           ot200 = 0;
         }
-        const rowNotes = noteParts.join(' | ');
-
         let officialTotalMinutes = totalMinutes;
         let surplusMinutes = 0;
         let rawSurplusMinutes = 0;
@@ -1255,16 +1254,21 @@ export class AttendanceReportService {
           const otExcess = Math.max(0, approvedOtForDeduct - rawSurplusMinutes);
           officialTotalMinutes = Math.max(0, rawOfficialMins - otExcess);
 
-          // Đánh giá lại công ngày Live theo giờ chính thức sau khi trừ OT (chỉ áp dụng ngày đi làm thường, không phải nghỉ phép/làm bù)
+          // Đánh giá lại công ngày Live theo giờ chính thức sau khi trừ OT (chỉ áp dụng ngày đi làm thường, không phải nghỉ phép/làm bù; miễn tạm 14/12 và 17-20/12/2026)
           if (dayRecords.length > 0 && !isDailyLeave && !approvedCompForTarget && !approvedCompForCompDate) {
-            attendance = officialTotalMinutes >= 295 ? 1 : 0;
-            if (officialTotalMinutes < 295 && totalMinutes >= 295) {
-              const h = Math.floor(officialTotalMinutes / 60);
-              const m = officialTotalMinutes % 60;
-              noteParts.push(`Sau trừ OT còn ${h}h${String(m).padStart(2, '0')}p (< 4h55p) - 0 công`);
+            if (isLiveMinExemptDate(dateStr)) {
+              attendance = 1;
+            } else {
+              attendance = officialTotalMinutes >= 290 ? 1 : 0;
+              if (officialTotalMinutes < 290 && totalMinutes >= 290) {
+                const h = Math.floor(officialTotalMinutes / 60);
+                const m = officialTotalMinutes % 60;
+                noteParts.push(`Sau trừ OT còn ${h}h${String(m).padStart(2, '0')}p (< 4h50p) - 0 công`);
+              }
             }
           }
         }
+        const rowNotes = noteParts.join(' | ');
 
         const empTypeLabel = user.profile?.employmentType === 'PART_TIME' ? 'Part-time' : 'Full-time';
         const baseName = user.profile?.fullName || user.email || user.phone || user.userCode;
@@ -1305,7 +1309,30 @@ export class AttendanceReportService {
           _rawEarly: earlyMins,
         };
 
-        userRows.push(row);
+        // Hướng 1: Chỉ hiển thị những ngày có ghi nhận check-in/check-out hoặc có phát sinh công/đơn/OT/ghi chú
+        const hasAttendanceActivity = Boolean(
+          dayRecords.length > 0 ||
+          row.checkIn ||
+          row.checkOut ||
+          row.attendance > 0 ||
+          isDailyLeave ||
+          isHalfDay ||
+          isHourlyLeave ||
+          businessTrip ||
+          isApprovedAdjustment ||
+          approvedAdjDay ||
+          approvedCompForTarget ||
+          approvedCompForCompDate ||
+          ot100 > 0 ||
+          ot150 > 0 ||
+          ot200 > 0 ||
+          approvedOtherReq ||
+          row.notes
+        );
+
+        if (hasAttendanceActivity) {
+          userRows.push(row);
+        }
         currDate.add(1, 'day');
       }
       

@@ -127,6 +127,63 @@ export class EmployeeRequestsService {
     private readonly notifications: NotificationsService,
   ) {}
 
+  private async assertMonthlyAttendanceQuota(
+    actor: AuthenticatedUser,
+    targetDateStr: string,
+    kind: 'LATE' | 'EARLY',
+  ): Promise<void> {
+    const upperRoles = new Set(['ADMIN', 'SUPER_ADMIN', 'DIRECTOR', 'CEO']);
+    const isExempt =
+      this.scope.isGlobalAdmin(actor) ||
+      this.scope.isRegionAdmin(actor) ||
+      (actor.roles || []).some((r) => upperRoles.has(r.toUpperCase()));
+    if (isExempt) return;
+
+    const MAX_REQUESTS_PER_MONTH = 5;
+    const targetMoment = moment.tz(targetDateStr, 'YYYY-MM-DD', 'Asia/Ho_Chi_Minh');
+    const targetMonthKey = targetMoment.format('YYYY-MM');
+
+    const targetRequestType =
+      kind === 'LATE' ? EmployeeRequestType.LATE_ARRIVAL : EmployeeRequestType.EARLY_LEAVE;
+
+    const candidateRequests = await this.prisma.employeeRequest.findMany({
+      where: {
+        userId: actor.userId,
+        type: targetRequestType,
+        status: {
+          in: [EmployeeRequestStatus.PENDING, EmployeeRequestStatus.APPROVED],
+        },
+      },
+      select: {
+        id: true,
+        createdAt: true,
+        attachmentMetadata: true,
+      },
+    });
+
+    const countInMonth = candidateRequests.filter((req) => {
+      const reqMeta = (req.attachmentMetadata as Record<string, any> | null) ?? {};
+      const rawDate =
+        reqMeta.fromDate ||
+        reqMeta.workDate ||
+        reqMeta.rawOtDate ||
+        reqMeta.startTime ||
+        req.createdAt;
+      const reqMonthKey = moment.tz(rawDate, 'Asia/Ho_Chi_Minh').format('YYYY-MM');
+      return reqMonthKey === targetMonthKey;
+    }).length;
+
+    if (countInMonth >= MAX_REQUESTS_PER_MONTH) {
+      const errorCode =
+        kind === 'LATE' ? 'MAX_LATE_REQUESTS_PER_MONTH' : 'MAX_EARLY_REQUESTS_PER_MONTH';
+      const label = kind === 'LATE' ? 'đi muộn' : 'về sớm';
+      throw badRequest(
+        errorCode,
+        `Bạn đã đạt giới hạn tối đa ${MAX_REQUESTS_PER_MONTH} đơn xin ${label} trong tháng ${targetMoment.format('MM/YYYY')}.`,
+      );
+    }
+  }
+
   async create(dto: CreateEmployeeRequestDto, actor: AuthenticatedUser) {
     const departmentId = await this.scope.getPrimaryDepartmentId(actor.userId);
     this.assertFinancialRequest(dto);
@@ -230,96 +287,7 @@ export class EmployeeRequestsService {
     const amountVal = Number(dto.amount || 0);
     const NON_VAT_ADMIN_THRESHOLD = 2000000; // 2.000.000 VNĐ theo sơ đồ (Trên 2tr: A Kiên)
 
-    // Kiểm tra quy định cho Đơn Nghỉ Phép (LEAVE)
-    if (dto.type === EmployeeRequestType.LEAVE) {
-      const meta: any = dto.attachmentMetadata || {};
-      const rawDate = meta.fromDate || meta.workDate || meta.rawOtDate || (meta.startTime ? moment.tz(meta.startTime, 'Asia/Ho_Chi_Minh').format('YYYY-MM-DD') : '');
-      const dateStr = rawDate
-        ? moment.tz(rawDate, 'Asia/Ho_Chi_Minh').format('YYYY-MM-DD')
-        : moment.tz('Asia/Ho_Chi_Minh').format('YYYY-MM-DD');
-
-      // TC_LV_04: Chặn tạo đơn nghỉ phép vào ngày không có ca làm việc (Ngày OFF / Chủ Nhật) - Chống trừ oan phép năm
-      if (meta.leaveDurationType === 'Nhiều ngày' && meta.toDate) {
-        const toDateStr = moment.tz(meta.toDate, 'Asia/Ho_Chi_Minh').format('YYYY-MM-DD');
-        const startDay = this.businessTime.startOfBusinessDate(dateStr);
-        const endDay = this.businessTime.startOfBusinessDate(toDateStr);
-        const shiftsInRange = await this.prisma.shiftAssignment.findMany({
-          where: {
-            userId: actor.userId,
-            workDate: { gte: startDay, lte: endDay },
-          },
-        });
-        if (shiftsInRange.length === 0) {
-          throw badRequest(
-            'NO_SHIFT_ASSIGNMENT',
-            `Khoảng thời gian bạn chọn (${moment.tz(dateStr, 'YYYY-MM-DD', 'Asia/Ho_Chi_Minh').format('DD/MM/YYYY')} - ${moment.tz(toDateStr, 'YYYY-MM-DD', 'Asia/Ho_Chi_Minh').format('DD/MM/YYYY')}) không có ca làm việc nào được phân công. Đây là ngày nghỉ (OFF), bạn không cần tạo đơn xin nghỉ phép.`,
-          );
-        }
-      } else {
-        const workDate = this.businessTime.startOfBusinessDate(dateStr);
-        const shiftAssignment = await this.prisma.shiftAssignment.findFirst({
-          where: { userId: actor.userId, workDate },
-          include: { shift: true },
-        });
-        if (!shiftAssignment || !shiftAssignment.shift) {
-          const formattedDate = moment.tz(dateStr, 'YYYY-MM-DD', 'Asia/Ho_Chi_Minh').format('DD/MM/YYYY');
-          throw badRequest(
-            'NO_SHIFT_ASSIGNMENT',
-            `Bạn không có ca làm việc nào vào ngày ${formattedDate}. Đây là ngày nghỉ (OFF), bạn không cần tạo đơn xin nghỉ phép.`,
-          );
-        }
-      }
-
-      if (meta.leaveDurationType === 'Theo giờ') {
-        if (!meta.startTime) {
-          throw badRequest('MISSING_START_TIME', 'Vui lòng chọn thời gian bắt đầu nghỉ');
-        }
-
-        const timeStr = moment.tz(meta.startTime, 'Asia/Ho_Chi_Minh').format('HH:mm:ss');
-        const startMoment = moment.tz(`${dateStr} ${timeStr}`, 'YYYY-MM-DD HH:mm:ss', 'Asia/Ho_Chi_Minh');
-        const nowMoment = moment.tz('Asia/Ho_Chi_Minh');
-
-        const diffMinutes = startMoment.diff(nowMoment, 'minutes', true);
-        if (diffMinutes < 180) {
-          throw badRequest(
-            'LEAVE_HOURLY_ADVANCE_NOTICE_REQUIRED',
-            'Đơn nghỉ theo giờ phải được tạo trước thời điểm bắt đầu nghỉ ít nhất 3 tiếng.',
-          );
-        }
-      } else {
-        // Nghỉ theo ngày: "Trong ngày", "1/2 ngày", "Nửa ngày", "Nhiều ngày"
-        let totalDays = 1;
-        if (meta.leaveDurationType === 'Nhiều ngày' && meta.toDate) {
-          const toDateStr = moment.tz(meta.toDate, 'Asia/Ho_Chi_Minh').format('YYYY-MM-DD');
-          const startDay = moment.tz(dateStr, 'YYYY-MM-DD', 'Asia/Ho_Chi_Minh').startOf('day');
-          const endDay = moment.tz(toDateStr, 'YYYY-MM-DD', 'Asia/Ho_Chi_Minh').startOf('day');
-          totalDays = Math.max(1, endDay.diff(startDay, 'days') + 1);
-        }
-
-        const timeStr = meta.startTime
-          ? moment.tz(meta.startTime, 'Asia/Ho_Chi_Minh').format('HH:mm:ss')
-          : '08:00:00';
-        const startMoment = moment.tz(`${dateStr} ${timeStr}`, 'YYYY-MM-DD HH:mm:ss', 'Asia/Ho_Chi_Minh');
-        const nowMoment = moment.tz('Asia/Ho_Chi_Minh');
-        const diffHours = startMoment.diff(nowMoment, 'hours', true);
-
-        if (totalDays >= 2) {
-          if (diffHours < 72) {
-            throw badRequest(
-              'LEAVE_MULTI_DAY_ADVANCE_NOTICE_REQUIRED',
-              'Đơn xin nghỉ từ 2 ngày trở lên phải được tạo trước ngày bắt đầu nghỉ ít nhất 3 ngày (72 tiếng).',
-            );
-          }
-        } else {
-          if (diffHours < 24) {
-            throw badRequest(
-              'LEAVE_SINGLE_DAY_ADVANCE_NOTICE_REQUIRED',
-              'Đơn xin nghỉ 1 ngày (hoặc nửa ngày) phải được tạo trước thời điểm bắt đầu nghỉ ít nhất 24 tiếng (1 ngày).',
-            );
-          }
-        }
-      }
-    }
+    // Bỏ toàn bộ điều kiện ràng buộc khi tạo Đơn Nghỉ Phép (LEAVE) đối với mọi trường hợp theo yêu cầu
 
     // Kiểm tra quy định cho Đơn Làm bù (COMPENSATORY_WORK)
     if (isCompensatoryWork) {
@@ -407,8 +375,33 @@ export class EmployeeRequestsService {
     ) {
       const meta: any = dto.attachmentMetadata || {};
       const expType = meta.explanationType || '';
-      const isLateCheck = dto.type === EmployeeRequestType.LATE_ARRIVAL || expType === 'Check-in muộn';
-      const isEarlyCheck = dto.type === EmployeeRequestType.EARLY_LEAVE || expType === 'Check-out sớm';
+      const isLateCheck =
+        dto.type === EmployeeRequestType.LATE_ARRIVAL ||
+        expType === 'Check-in muộn' ||
+        expType === 'Check-in muộn & Check-out sớm';
+      const isEarlyCheck =
+        dto.type === EmployeeRequestType.EARLY_LEAVE ||
+        expType === 'Check-out sớm' ||
+        expType === 'Check-in muộn & Check-out sớm';
+
+      if (
+        dto.type === EmployeeRequestType.LATE_ARRIVAL ||
+        dto.type === EmployeeRequestType.EARLY_LEAVE
+      ) {
+        const quotaRawDate =
+          meta.fromDate ||
+          meta.workDate ||
+          meta.rawOtDate ||
+          (meta.startTime ? moment.tz(meta.startTime, 'Asia/Ho_Chi_Minh').format('YYYY-MM-DD') : '');
+        const quotaDateStr = quotaRawDate
+          ? moment.tz(quotaRawDate, 'Asia/Ho_Chi_Minh').format('YYYY-MM-DD')
+          : moment.tz('Asia/Ho_Chi_Minh').format('YYYY-MM-DD');
+        if (dto.type === EmployeeRequestType.LATE_ARRIVAL) {
+          await this.assertMonthlyAttendanceQuota(actor, quotaDateStr, 'LATE');
+        } else {
+          await this.assertMonthlyAttendanceQuota(actor, quotaDateStr, 'EARLY');
+        }
+      }
 
       if (isLateCheck || isEarlyCheck) {
         const rawDate = meta.fromDate || meta.workDate || meta.rawOtDate || (meta.startTime ? moment.tz(meta.startTime, 'Asia/Ho_Chi_Minh').format('YYYY-MM-DD') : '');
@@ -488,6 +481,30 @@ export class EmployeeRequestsService {
               `Giờ vào thực tế (${timeStr}) phải trước giờ kết thúc ca (${shift.endTime}). Giờ vào thực tế phải nằm trong khung giờ ca làm việc.`,
             );
           }
+          const lateMinutes = timeNorm - shiftStartMins;
+          if (dto.type === EmployeeRequestType.LATE_ARRIVAL && lateMinutes > 30) {
+            const liveMembership = await this.prisma.departmentMember.findFirst({
+              where: {
+                userId: actor.userId,
+                leftAt: null,
+                department: {
+                  OR: [
+                    { name: { contains: 'live', mode: 'insensitive' } },
+                    { code: { contains: 'live', mode: 'insensitive' } },
+                  ],
+                },
+              },
+              select: { id: true },
+            });
+            const maxLateMinutes = liveMembership ? 60 : 30;
+            if (lateMinutes > maxLateMinutes) {
+              const limitLabel = liveMembership ? '60 phút (1 giờ)' : '30 phút';
+              throw badRequest(
+                'MAX_LATE_MINUTES_EXCEEDED',
+                `Thời gian xin đi muộn tối đa là ${limitLabel} so với giờ bắt đầu ca (${shift.startTime}). Hiện tại bạn đang đăng ký muộn ${lateMinutes} phút.`,
+              );
+            }
+          }
         }
 
         if (isEarlyCheck) {
@@ -512,6 +529,13 @@ export class EmployeeRequestsService {
             throw badRequest(
               'INVALID_EARLY_TIME',
               `Giờ ra thực tế (${timeStr}) phải trước giờ kết thúc ca (${shift.endTime}). Bạn về đúng hoặc sau giờ kết thúc ca nên không phải về sớm.`,
+            );
+          }
+          const earlyMinutes = shiftEndNorm - timeNorm;
+          if (dto.type === EmployeeRequestType.EARLY_LEAVE && earlyMinutes > 30) {
+            throw badRequest(
+              'MAX_EARLY_MINUTES_EXCEEDED',
+              `Thời gian xin về sớm tối đa là 30 phút so với giờ kết thúc ca (${shift.endTime}). Hiện tại bạn đang đăng ký về sớm ${earlyMinutes} phút.`,
             );
           }
         }
@@ -1069,6 +1093,8 @@ export class EmployeeRequestsService {
           let targetRecordId = meta?.attendanceRecordId || request.referenceId;
           const reqCheckIn = meta?.requestedCheckInAt ? new Date(meta.requestedCheckInAt) : null;
           const reqCheckOut = meta?.requestedCheckOutAt ? new Date(meta.requestedCheckOutAt) : null;
+          const expType = String(meta?.explanationType || '');
+          const isForgotCheckInOnly = Boolean(reqCheckIn && !reqCheckOut && (expType === 'Quên Check-in' || !expType));
 
           if (!targetRecordId) {
             const rawDate = meta?.fromDate || meta?.requestedCheckOutAt || meta?.requestedCheckInAt;
@@ -1090,20 +1116,49 @@ export class EmployeeRequestsService {
 
           if (targetRecordId) {
             const existingRec = await tx.attendanceRecord.findUnique({ where: { id: targetRecordId } });
-            let cleanNotes = existingRec?.notes || null;
-            if (cleanNotes && (cleanNotes.includes('quên check-out') || cleanNotes.includes('đóng ca'))) {
-              cleanNotes = null;
+            if (existingRec) {
+              let cleanNotes = existingRec.notes || null;
+              if (cleanNotes && (cleanNotes.toLowerCase().includes('quên check-out') || cleanNotes.toLowerCase().includes('đóng ca'))) {
+                cleanNotes = null;
+              }
+
+              // Nếu sáng quên check-in, chiều về bấm nhầm thành check-in (không có checkOutAt) rồi làm đơn "Quên Check-in":
+              // Tự động chuyển giờ bấm chiều cũ (>= 2 tiếng sau giờ vào xin bổ sung) thành giờ Check-out.
+              const MIN_TAP_AS_CHECKOUT_GAP_MS = 2 * 60 * 60 * 1000;
+              const recordedTapAt = existingRec.checkInAt;
+              const shouldMoveTapToCheckOut = Boolean(
+                isForgotCheckInOnly &&
+                reqCheckIn &&
+                !existingRec.checkOutAt &&
+                recordedTapAt &&
+                recordedTapAt.getTime() - reqCheckIn.getTime() >= MIN_TAP_AS_CHECKOUT_GAP_MS
+              );
+
+              const willHaveCheckOut = Boolean(reqCheckOut || existingRec.checkOutAt || shouldMoveTapToCheckOut);
+              await tx.attendanceRecord.update({
+                where: { id: targetRecordId },
+                data: {
+                  ...(reqCheckIn ? {
+                    checkInAt: reqCheckIn,
+                    lateMinutes: 0,
+                    latePenaltyLevel: null,
+                    latePenaltyAmount: null,
+                    latePenaltyWorkDays: null,
+                    isUnplannedOt: false,
+                  } : {}),
+                  ...(reqCheckOut ? { checkOutAt: reqCheckOut } : {}),
+                  ...(shouldMoveTapToCheckOut ? {
+                    checkOutAt: recordedTapAt,
+                    checkOutPhotoFileId: existingRec.checkOutPhotoFileId ?? existingRec.photoFileId,
+                    checkOutLatitude: existingRec.checkOutLatitude ?? existingRec.checkInLatitude,
+                    checkOutLongitude: existingRec.checkOutLongitude ?? existingRec.checkInLongitude,
+                    checkOutIp: existingRec.checkOutIp ?? existingRec.checkInIp,
+                  } : {}),
+                  notes: cleanNotes,
+                  status: willHaveCheckOut ? 'ADJUSTED' : 'CHECKED_IN',
+                },
+              }).catch(() => null);
             }
-            const willHaveCheckOut = Boolean(reqCheckOut || existingRec?.checkOutAt);
-            await tx.attendanceRecord.update({
-              where: { id: targetRecordId },
-              data: {
-                ...(reqCheckIn ? { checkInAt: reqCheckIn } : {}),
-                ...(reqCheckOut ? { checkOutAt: reqCheckOut } : {}),
-                notes: cleanNotes,
-                status: willHaveCheckOut ? 'ADJUSTED' : 'CHECKED_IN',
-              },
-            }).catch(() => null);
           }
         }
 
