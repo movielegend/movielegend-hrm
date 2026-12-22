@@ -22,6 +22,14 @@ import { useAttendanceDashboardStats, useAttendanceReport } from '../../hooks/us
 import { getDepartments } from '../../api/departments.api';
 import { deptOvertimeConfigApi, type DeptOvertimeConfig } from '../../api/dept-overtime-config.api';
 import { CustomDatePickerModal } from '../../components/CustomDatePickerModal';
+import { SelectModal, type SelectOption } from '../../components/SelectModal';
+import { ImportTikTokLiveModal } from './components/ImportTikTokLiveModal';
+import {
+  formatLiveClockTime,
+  formatMinutesToDuration,
+  getTikTokMatchBadge,
+  isLiveDepartmentNameOrCode,
+} from './live-reconciliation.utils';
 import { CustomAlert } from '../../components/CustomAlert';
 import { useSnackbar } from '../../hooks/useSnackbar';
 import { assertSocketUrl } from '../../constants/env';
@@ -130,11 +138,24 @@ export function AdminAttendanceScreen() {
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [searchEmployee, setSearchEmployee] = useState('');
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [selectedFilterDeptId, setSelectedFilterDeptId] = useState<string>('ALL');
+  const [deptFilterModalVisible, setDeptFilterModalVisible] = useState(false);
+  const [isImportTikTokOpen, setIsImportTikTokOpen] = useState(false);
 
   const dateObj = parseDateYYYYMMDD(currentDate);
 
-  const statsQuery = useAttendanceDashboardStats({ fromDate: currentDate, toDate: currentDate });
-  const reportQuery = useAttendanceReport({ fromDate: currentDate, toDate: currentDate, limit: 100 });
+  const filterDeptParam = selectedFilterDeptId !== 'ALL' ? selectedFilterDeptId : undefined;
+  const statsQuery = useAttendanceDashboardStats({
+    fromDate: currentDate,
+    toDate: currentDate,
+    departmentId: filterDeptParam,
+  });
+  const reportQuery = useAttendanceReport({
+    fromDate: currentDate,
+    toDate: currentDate,
+    departmentId: filterDeptParam,
+    limit: 100,
+  });
 
   const stats = statsQuery.data;
   const records = reportQuery.data?.items || [];
@@ -210,10 +231,32 @@ export function AdminAttendanceScreen() {
   }, []);
 
   useEffect(() => {
-    if (activeTab === 'config') {
+    if (activeTab === 'config' || (!isLeader && departments.length === 0)) {
       void loadDepartments();
     }
-  }, [activeTab, loadDepartments]);
+  }, [activeTab, isLeader, departments.length, loadDepartments]);
+
+  const selectedFilterDept = useMemo(
+    () => departments.find((d) => d.id === selectedFilterDeptId) || null,
+    [departments, selectedFilterDeptId]
+  );
+
+  const isLiveFilterSelected = useMemo(
+    () => isLiveDepartmentNameOrCode(selectedFilterDept?.name, selectedFilterDept?.code),
+    [selectedFilterDept]
+  );
+
+  const deptFilterOptions: SelectOption[] = useMemo(
+    () => [
+      { id: 'ALL', label: 'Tất cả phòng ban' },
+      ...departments.map((d) => ({
+        id: d.id,
+        label: d.name,
+        subtitle: d.code || undefined,
+      })),
+    ],
+    [departments]
+  );
 
   // Load config if 1 department selected
   useEffect(() => {
@@ -428,16 +471,49 @@ export function AdminAttendanceScreen() {
           {/* Section: Danh sách nhân viên */}
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionHeading}>Danh sách nhân viên</Text>
-            {!isLeader && (
-              <Pressable
-                onPress={() => router.push(`${basePath}/attendance/report` as any)}
-                style={styles.exportBtn}
-                hitSlop={8}
-              >
-                <Ionicons name="share-outline" size={20} color="#102739" />
-              </Pressable>
-            )}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              {!isLeader && isLiveFilterSelected && (
+                <Pressable
+                  onPress={() => setIsImportTikTokOpen(true)}
+                  style={styles.importTikTokBtn}
+                  hitSlop={6}
+                >
+                  <Ionicons name="logo-tiktok" size={14} color="#FFFFFF" />
+                  <Text style={styles.importTikTokBtnText}>Import dữ liệu TikTok</Text>
+                </Pressable>
+              )}
+              {!isLeader && (
+                <Pressable
+                  onPress={() => router.push(`${basePath}/attendance/report` as any)}
+                  style={styles.exportBtn}
+                  hitSlop={8}
+                >
+                  <Ionicons name="share-outline" size={20} color="#102739" />
+                </Pressable>
+              )}
+            </View>
           </View>
+
+          {/* Department Filter Pill (Admin / HR) */}
+          {!isLeader && (
+            <Pressable
+              style={styles.deptFilterPill}
+              onPress={() => setDeptFilterModalVisible(true)}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                <Ionicons name="business-outline" size={16} color="#0F766E" />
+                <Text style={styles.deptFilterText} numberOfLines={1}>
+                  {selectedFilterDept ? selectedFilterDept.name : 'Tất cả phòng ban'}
+                </Text>
+                {isLiveFilterSelected && (
+                  <View style={styles.liveFilterTag}>
+                    <Text style={styles.liveFilterTagText}>Live</Text>
+                  </View>
+                )}
+              </View>
+              <Ionicons name="chevron-down" size={16} color="#64748B" />
+            </Pressable>
+          )}
 
           {/* Search Bar: Tìm tên hoặc mã nhân viên */}
           <View style={styles.searchBarWrapper}>
@@ -478,40 +554,135 @@ export function AdminAttendanceScreen() {
                 const time = record.checkInAt
                   ? new Date(record.checkInAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
                   : '--:--';
+                const checkOutTimeStr = record.checkOutAt
+                  ? new Date(record.checkOutAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+                  : '--:--';
+
+                const isLiveRecord =
+                  isLiveFilterSelected ||
+                  Boolean(record.isLiveDepartment) ||
+                  isLiveDepartmentNameOrCode(
+                    record.department?.name || record.shiftAssignment?.department?.name,
+                    record.department?.code || record.shiftAssignment?.department?.code
+                  ) ||
+                  Boolean(record.liveChannelName || record.tiktokStartTime || record.tiktokSessions?.length);
+
+                const appWorkedMins =
+                  typeof record.appWorkedMinutes === 'number'
+                    ? record.appWorkedMinutes
+                    : record.checkInAt && record.checkOutAt
+                    ? Math.max(
+                        0,
+                        Math.floor(
+                          (new Date(record.checkOutAt).getTime() - new Date(record.checkInAt).getTime()) / 60000
+                        )
+                      )
+                    : null;
+                const surplusMins =
+                  typeof record.appOvertimeMinutes === 'number'
+                    ? record.appOvertimeMinutes
+                    : appWorkedMins !== null && appWorkedMins > 290
+                    ? appWorkedMins - 290
+                    : 0;
+                const liveChannelDisplay =
+                  record.liveChannelName ||
+                  record.shiftAssignment?.liveChannelName ||
+                  record.shiftAssignment?.liveChannel?.name ||
+                  'Chưa gán kênh';
+                const tiktokBadge = getTikTokMatchBadge(record.tiktokMatchStatus);
 
                 return (
                   <Pressable
                     key={record.id}
                     onPress={() => router.push(`${basePath}/attendance/${record.id}` as any)}
-                    style={styles.employeeCard}
+                    style={[styles.employeeCard, isLiveRecord && styles.employeeCardLive]}
                     android_ripple={{ color: 'rgba(0,0,0,0.03)' }}
                   >
-                    {/* User Avatar with Initials */}
-                    <Pressable
-                      onPress={() => {
-                        if (record.photo?.fileUrl) {
-                          setSelectedImage(getAbsoluteImageUrl(record.photo.fileUrl) || null);
-                        }
-                      }}
-                    >
-                      <UserInitialAvatar name={name} uri={record.photo?.fileUrl || user?.profile?.avatarUrl} size={44} />
-                    </Pressable>
+                    <View style={styles.employeeCardTopRow}>
+                      {/* User Avatar with Initials */}
+                      <Pressable
+                        onPress={() => {
+                          if (record.photo?.fileUrl) {
+                            setSelectedImage(getAbsoluteImageUrl(record.photo.fileUrl) || null);
+                          }
+                        }}
+                      >
+                        <UserInitialAvatar name={name} uri={record.photo?.fileUrl || user?.profile?.avatarUrl} size={44} />
+                      </Pressable>
 
-                    {/* Employee Info */}
-                    <View style={styles.employeeInfo}>
-                      <Text style={styles.employeeName} numberOfLines={1}>{name}</Text>
-                      <Text style={styles.employeeCode}>{userCode}</Text>
-                    </View>
-
-                    {/* Status Pill & Check-in Time */}
-                    <View style={styles.employeeStatusCol}>
-                      <View style={styles.presentBadge}>
-                        <Text style={styles.presentBadgeText}>Có mặt</Text>
+                      {/* Employee Info */}
+                      <View style={styles.employeeInfo}>
+                        <Text style={styles.employeeName} numberOfLines={1}>{name}</Text>
+                        <Text style={styles.employeeCode}>{userCode}</Text>
                       </View>
-                      <Text style={styles.employeeTime}>{time}</Text>
+
+                      {/* Status Pill & Check-in Time */}
+                      <View style={styles.employeeStatusCol}>
+                        <View style={styles.presentBadge}>
+                          <Text style={styles.presentBadgeText}>Có mặt</Text>
+                        </View>
+                        <Text style={styles.employeeTime}>{time}</Text>
+                      </View>
+
+                      <Ionicons name="chevron-forward" size={16} color="#CBD5E1" style={{ marginLeft: 6 }} />
                     </View>
 
-                    <Ionicons name="chevron-forward" size={16} color="#CBD5E1" style={{ marginLeft: 6 }} />
+                    {isLiveRecord && (
+                      <View style={styles.liveReconCardBox}>
+                        <View style={styles.liveReconTopLine}>
+                          <View style={styles.liveChannelTag}>
+                            <Ionicons name="videocam-outline" size={12} color="#0F766E" />
+                            <Text style={styles.liveChannelTagText} numberOfLines={1}>
+                              {liveChannelDisplay}
+                            </Text>
+                          </View>
+                          <View
+                            style={[
+                              styles.tiktokStatusBadge,
+                              {
+                                backgroundColor: tiktokBadge.bgColor,
+                                borderColor: tiktokBadge.borderColor,
+                              },
+                            ]}
+                          >
+                            <Text style={[styles.tiktokStatusBadgeText, { color: tiktokBadge.textColor }]}>
+                              {tiktokBadge.label}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <View style={styles.liveReconGrid}>
+                          <View style={styles.liveReconCell}>
+                            <Text style={styles.liveReconLabel}>App Vào/Ra</Text>
+                            <Text style={styles.liveReconVal}>{time} - {checkOutTimeStr}</Text>
+                          </View>
+                          <View style={styles.liveReconCell}>
+                            <Text style={styles.liveReconLabel}>App Thực tế / Dư</Text>
+                            <Text style={styles.liveReconVal}>
+                              {formatMinutesToDuration(appWorkedMins)}
+                              {surplusMins > 0 ? ` (+${formatMinutesToDuration(surplusMins)})` : ''}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <View style={[styles.liveReconGrid, { marginTop: 6 }]}>
+                          <View style={styles.liveReconCell}>
+                            <Text style={styles.liveReconLabel}>Phiên TikTok</Text>
+                            <Text style={styles.liveReconVal}>
+                              {record.tiktokStartTime || record.tiktokEndTime
+                                ? `${formatLiveClockTime(record.tiktokStartTime)} - ${formatLiveClockTime(record.tiktokEndTime)}`
+                                : '--:-- - --:--'}
+                            </Text>
+                          </View>
+                          <View style={styles.liveReconCell}>
+                            <Text style={styles.liveReconLabel}>Tổng TG Live</Text>
+                            <Text style={[styles.liveReconVal, { color: '#0F766E' }]}>
+                              {record.tiktokDurationFormatted || formatMinutesToDuration(record.tiktokTotalMinutes)}
+                            </Text>
+                          </View>
+                        </View>
+                      </View>
+                    )}
                   </Pressable>
                 );
               })}
@@ -801,6 +972,30 @@ export function AdminAttendanceScreen() {
           </View>
         </Modal>
       )}
+
+      {/* Department Filter Modal */}
+      <SelectModal
+        visible={deptFilterModalVisible}
+        title="Lọc theo phòng ban"
+        options={deptFilterOptions}
+        isLoading={loadingDepts}
+        selectedValue={selectedFilterDeptId}
+        onSelect={(opt) => setSelectedFilterDeptId(opt.id || 'ALL')}
+        onClose={() => setDeptFilterModalVisible(false)}
+      />
+
+      {/* Import TikTok Live Modal */}
+      <ImportTikTokLiveModal
+        visible={isImportTikTokOpen}
+        onClose={() => setIsImportTikTokOpen(false)}
+        month={dateObj.getMonth() + 1}
+        year={dateObj.getFullYear()}
+        departmentId={filterDeptParam}
+        departmentName={selectedFilterDept?.name}
+        onSuccess={() => {
+          void queryClient.invalidateQueries({ queryKey: ['attendance'] });
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -1125,6 +1320,119 @@ const styles = StyleSheet.create({
     width: '90%',
     height: '80%',
     resizeMode: 'contain',
+  },
+  importTikTokBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#102739',
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  importTikTokBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  deptFilterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 10,
+  },
+  deptFilterText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  liveFilterTag: {
+    backgroundColor: '#CCFBF1',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  liveFilterTagText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#0F766E',
+  },
+  employeeCardLive: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+  },
+  employeeCardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  liveReconCardBox: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    gap: 4,
+  },
+  liveReconTopLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 4,
+  },
+  liveChannelTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#F0FDFA',
+    borderWidth: 1,
+    borderColor: '#99F6E4',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    maxWidth: '58%',
+  },
+  liveChannelTagText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#0F766E',
+  },
+  tiktokStatusBadge: {
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  tiktokStatusBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  liveReconGrid: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  liveReconCell: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  liveReconLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  liveReconVal: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginTop: 2,
   },
 
   // --- CONFIGURATION STYLES ---

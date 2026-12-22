@@ -14,10 +14,20 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
-import { useAttendanceDetail } from '../../hooks/useAttendance';
+import { useAttendanceDetail, useReassignTikTokLiveSession } from '../../hooks/useAttendance';
+import { useLiveChannels } from '../../hooks/useShifts';
+import { SelectModal, type SelectOption } from '../../components/SelectModal';
+import { CustomAlert } from '../../components/CustomAlert';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
 import { assertSocketUrl } from '../../constants/env';
+import { normalizeApiError } from '../../utils/api-error';
+import {
+  formatLiveClockTime,
+  formatMinutesToDuration,
+  getTikTokMatchBadge,
+  isLiveDepartmentNameOrCode,
+} from './live-reconciliation.utils';
 
 function getAbsoluteImageUrl(url?: string | null): string | undefined {
   if (!url) return undefined;
@@ -68,7 +78,33 @@ export function AdminAttendanceDetailScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data: detail, isLoading } = useAttendanceDetail(id);
+  const reassignMutation = useReassignTikTokLiveSession();
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [reassignModalVisible, setReassignModalVisible] = useState(false);
+
+  const isLiveContext = useMemo(() => {
+    if (!detail) return false;
+    return (
+      Boolean(detail.isLiveDepartment) ||
+      isLiveDepartmentNameOrCode(
+        detail.department?.name || detail.shiftAssignment?.department?.name,
+        detail.department?.code || detail.shiftAssignment?.department?.code
+      ) ||
+      Boolean(detail.liveChannelName || detail.tiktokStartTime || detail.tiktokSessions?.length)
+    );
+  }, [detail]);
+
+  const liveChannelsQuery = useLiveChannels(isLiveContext);
+  const liveChannelOptions: SelectOption[] = useMemo(
+    () =>
+      (liveChannelsQuery.data || []).map((ch) => ({
+        id: ch.id,
+        label: ch.name,
+        subtitle: ch.tiktokHandle ? `${ch.tiktokHandle} • ID: ${ch.liveCreatorId}` : `ID: ${ch.liveCreatorId}`,
+        raw: ch,
+      })),
+    [liveChannelsQuery.data]
+  );
 
   if (isLoading) {
     return (
@@ -266,35 +302,52 @@ export function AdminAttendanceDetailScreen() {
           </View>
         )}
 
-        {/* Card 8: Thuộc tính & Ảnh minh chứng phòng Live */}
+        {/* Card 8: Đối chiếu & Minh chứng phòng Live */}
         {(() => {
-          const deptName = (detail.department?.name || detail.shiftAssignment?.department?.name || '').toLowerCase();
-          const deptCode = (detail.department?.code || detail.shiftAssignment?.department?.code || '').toLowerCase();
-          const isLiveDept = deptName.includes('live') || deptCode.includes('live');
           const proofPhotos = (detail.liveProofPhotos || [])
             .map((p) => getAbsoluteImageUrl(p.file?.fileUrl))
             .filter((u): u is string => Boolean(u));
 
-          if (!isLiveDept && proofPhotos.length === 0) return null;
+          if (!isLiveContext && proofPhotos.length === 0) return null;
 
           const workedMins =
-            detail.checkInAt && detail.checkOutAt
+            typeof detail.appWorkedMinutes === 'number'
+              ? detail.appWorkedMinutes
+              : typeof detail.workedMinutes === 'number'
+              ? detail.workedMinutes
+              : detail.checkInAt && detail.checkOutAt
               ? Math.max(0, Math.floor((new Date(detail.checkOutAt).getTime() - new Date(detail.checkInAt).getTime()) / 60000))
               : null;
-          const workedText =
-            workedMins !== null
-              ? `${Math.floor(workedMins / 60)}h ${String(workedMins % 60).padStart(2, '0')}p`
-              : null;
+          const workedText = workedMins !== null ? formatMinutesToDuration(workedMins) : '--';
+          const surplusMins =
+            typeof detail.appOvertimeMinutes === 'number'
+              ? detail.appOvertimeMinutes
+              : typeof detail.overtimeMinutes === 'number'
+              ? detail.overtimeMinutes
+              : workedMins !== null && workedMins > 290
+              ? workedMins - 290
+              : 0;
+          const surplusText = surplusMins > 0 ? formatMinutesToDuration(surplusMins) : '0p';
           const isEnough = workedMins !== null ? workedMins >= 290 : null;
+
+          const liveChannelDisplay =
+            detail.liveChannelName ||
+            detail.shiftAssignment?.liveChannelName ||
+            detail.shiftAssignment?.liveChannel?.name ||
+            'Chưa gán kênh Live';
+          const tiktokBadge = getTikTokMatchBadge(detail.tiktokMatchStatus);
+          const tiktokTotalText =
+            detail.tiktokDurationFormatted || formatMinutesToDuration(detail.tiktokTotalMinutes);
+          const sessions = detail.tiktokSessions || [];
 
           return (
             <View style={styles.liveCard}>
               <View style={styles.liveCardHeader}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
                   <Ionicons name="videocam-outline" size={20} color="#0F766E" />
-                  <Text style={styles.liveCardTitle}>Minh chứng phiên Live</Text>
+                  <Text style={styles.liveCardTitle}>Đối chiếu phiên Live</Text>
                 </View>
-                {workedText !== null && (
+                {workedMins !== null && (
                   <View style={[styles.liveStatusPill, { backgroundColor: isEnough ? '#DCFCE7' : '#FEF3C7' }]}>
                     <Text style={[styles.liveStatusPillText, { color: isEnough ? '#15803D' : '#B45309' }]}>
                       {workedText} {isEnough ? '· Đủ công' : '· Chưa đủ 4h50p'}
@@ -303,6 +356,91 @@ export function AdminAttendanceDetailScreen() {
                 )}
               </View>
 
+              {/* Channel & TikTok Match Status Row */}
+              <View style={styles.liveChannelRow}>
+                <View style={styles.liveChannelPill}>
+                  <Ionicons name="radio-outline" size={14} color="#0F766E" />
+                  <Text style={styles.liveChannelPillText} numberOfLines={1}>
+                    {liveChannelDisplay}
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.tiktokMatchPill,
+                    { backgroundColor: tiktokBadge.bgColor, borderColor: tiktokBadge.borderColor },
+                  ]}
+                >
+                  <Text style={[styles.tiktokMatchPillText, { color: tiktokBadge.textColor }]}>
+                    {tiktokBadge.label}
+                  </Text>
+                </View>
+                <Pressable
+                  style={styles.reassignBtn}
+                  onPress={() => setReassignModalVisible(true)}
+                  hitSlop={6}
+                  disabled={reassignMutation.isPending}
+                >
+                  <Ionicons name="swap-horizontal" size={13} color="#102739" />
+                  <Text style={styles.reassignBtnText}>Đổi kênh</Text>
+                </Pressable>
+              </View>
+
+              {/* App vs TikTok Metrics Grid */}
+              <View style={styles.reconGrid}>
+                <View style={styles.reconBox}>
+                  <Text style={styles.reconLabel}>Vào / Ra (App)</Text>
+                  <Text style={styles.reconValue}>
+                    {checkInTime} – {checkOutTime || '--:--'}
+                  </Text>
+                </View>
+                <View style={styles.reconBox}>
+                  <Text style={styles.reconLabel}>Giờ thực tế (App)</Text>
+                  <Text style={styles.reconValue}>{workedText}</Text>
+                </View>
+                <View style={styles.reconBox}>
+                  <Text style={styles.reconLabel}>Giờ dư (Live)</Text>
+                  <Text style={styles.reconValue}>{surplusText}</Text>
+                </View>
+              </View>
+
+              <View style={[styles.reconGrid, { marginTop: 8 }]}>
+                <View style={[styles.reconBox, { flex: 1.4 }]}>
+                  <Text style={styles.reconLabel}>Bắt đầu – Kết thúc (TikTok)</Text>
+                  <Text style={styles.reconValue}>
+                    {detail.tiktokStartTime || detail.tiktokEndTime
+                      ? `${formatLiveClockTime(detail.tiktokStartTime)} – ${formatLiveClockTime(detail.tiktokEndTime)}`
+                      : 'Chưa có dữ liệu'}
+                  </Text>
+                </View>
+                <View style={styles.reconBox}>
+                  <Text style={styles.reconLabel}>Tổng TG Live</Text>
+                  <Text style={[styles.reconValue, { color: '#0F766E' }]}>{tiktokTotalText}</Text>
+                </View>
+              </View>
+
+              {/* Short sessions breakdown if split into multiple sessions */}
+              {sessions.length > 0 && (
+                <View style={styles.sessionsList}>
+                  <Text style={styles.sessionsTitle}>
+                    Chi tiết phiên TikTok ({sessions.length} phiên)
+                  </Text>
+                  {sessions.map((sess, idx) => (
+                    <View key={sess.id || sess.sessionId || idx} style={styles.sessionRow}>
+                      <Text style={styles.sessionIndex}>Phiên {idx + 1}</Text>
+                      <Text style={styles.sessionTime}>
+                        {formatLiveClockTime(sess.startTime)} – {formatLiveClockTime(sess.endTime)}
+                      </Text>
+                      <Text style={styles.sessionDur}>
+                        {sess.durationFormatted || formatMinutesToDuration(sess.durationMinutes)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              <Text style={[styles.sessionsTitle, { marginTop: 12, marginBottom: 8 }]}>
+                Ảnh minh chứng ca Live
+              </Text>
               {proofPhotos.length > 0 ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.livePhotoList}>
                   {proofPhotos.map((uri, idx) => (
@@ -330,6 +468,33 @@ export function AdminAttendanceDetailScreen() {
           </View>
         </Modal>
       )}
+
+      {/* Reassign Live Channel Modal */}
+      <SelectModal
+        visible={reassignModalVisible}
+        title="Gán lại Kênh Live (Đứng chéo kênh)"
+        options={liveChannelOptions}
+        isLoading={liveChannelsQuery.isLoading}
+        selectedValue={detail.liveChannelId || detail.shiftAssignment?.liveChannelId || undefined}
+        onSelect={(opt) => {
+          const chRaw = (opt as any).raw;
+          void reassignMutation
+            .mutateAsync({
+              attendanceRecordId: detail.id,
+              userId: detail.userId,
+              workDate: detail.workDate,
+              liveChannelId: opt.id,
+              liveCreatorId: chRaw?.liveCreatorId || opt.id,
+            })
+            .then(() => {
+              CustomAlert.alert('Thành công', `Đã gán lại kênh "${opt.label}" cho ngày công này.`);
+            })
+            .catch((err) => {
+              CustomAlert.alert('Lỗi', normalizeApiError(err).message);
+            });
+        }}
+        onClose={() => setReassignModalVisible(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -708,5 +873,115 @@ const styles = StyleSheet.create({
     width: '90%',
     height: '80%',
     resizeMode: 'contain',
+  },
+  liveChannelRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  liveChannelPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#F0FDFA',
+    borderWidth: 1,
+    borderColor: '#99F6E4',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  liveChannelPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0F766E',
+  },
+  tiktokMatchPill: {
+    borderWidth: 1,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  tiktokMatchPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  reassignBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    marginLeft: 'auto',
+  },
+  reassignBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#102739',
+  },
+  reconGrid: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  reconBox: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  reconLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  reconValue: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginTop: 2,
+  },
+  sessionsList: {
+    marginTop: 10,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    padding: 10,
+    gap: 6,
+  },
+  sessionsTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  sessionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  sessionIndex: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  sessionTime: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  sessionDur: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#0F766E',
   },
 });

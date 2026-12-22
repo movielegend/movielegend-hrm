@@ -32,6 +32,13 @@ import type { Department } from '../../types/department.types';
 import { uploadFile } from '../../api/uploads.api';
 import { CustomAlert } from '../../components/CustomAlert';
 import { ImportTimesheetModal } from './components/ImportTimesheetModal';
+import { ImportTikTokLiveModal } from './components/ImportTikTokLiveModal';
+import {
+  formatLiveClockTime,
+  formatMinutesToDuration,
+  getTikTokMatchBadge,
+  isLiveDepartmentNameOrCode,
+} from './live-reconciliation.utils';
 import { colors } from '../../theme/colors';
 
 function formatTimesheetTime(isoString?: string | null): string {
@@ -91,6 +98,7 @@ export function MonthlyTimesheetScreen() {
   const [isImageViewerVisible, setIsImageViewerVisible] = useState(false);
   const [uploadingUserId, setUploadingUserId] = useState<string | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [isTikTokModalOpen, setIsTikTokModalOpen] = useState(false);
 
   const deptName = (
     user?.department?.name ||
@@ -253,8 +261,10 @@ export function MonthlyTimesheetScreen() {
     ]);
   };
 
-  const selectedDeptLabel =
-    departments.find((d) => d.id === selectedDepartmentId)?.name || 'Tất cả phòng ban';
+  const selectedDeptObj = departments.find((d) => d.id === selectedDepartmentId);
+  const selectedDeptLabel = selectedDeptObj?.name || 'Tất cả phòng ban';
+  const isCompanyLiveDept = isLiveDepartmentNameOrCode(selectedDeptObj?.name, selectedDeptObj?.code);
+  const isMyLiveDept = isLiveDepartmentNameOrCode(deptName, (user?.department as any)?.code);
 
   const renderDailyItem = ({ item }: { item: MonthlyTimesheetDailyRecord }) => {
     const isLate = item.lateMinutes > 0;
@@ -285,27 +295,111 @@ export function MonthlyTimesheetScreen() {
     const dayNum = item.date.slice(8, 10);
     const dayOfWeekShort = item.dayOfWeek.replace('Thứ ', 'T');
     const isSunday = item.isSunday;
+    const isLiveDay =
+      isMyLiveDept ||
+      Boolean(item.isLiveDepartment) ||
+      Boolean(item.liveChannelName || item.tiktokStartTime || item.tiktokTotalMinutes || item.tiktokSessions?.length);
+    const isWorkDay = item.status !== 'WEEKEND' && item.status !== 'LEAVE';
+
+    const appWorkedText =
+      typeof item.appWorkedMinutes === 'number'
+        ? formatMinutesToDuration(item.appWorkedMinutes)
+        : `${Number(item.workedHours || 0).toFixed(1)}h`;
+    const surplusMinutes =
+      typeof item.appOvertimeMinutes === 'number'
+        ? item.appOvertimeMinutes
+        : typeof item.surplusMinutes === 'number'
+        ? item.surplusMinutes
+        : Math.round((item.otHours || 0) * 60);
+    const surplusText = surplusMinutes > 0 ? formatMinutesToDuration(surplusMinutes) : '0p';
+    const tiktokTotalText =
+      item.tiktokDurationFormatted || formatMinutesToDuration(item.tiktokTotalMinutes);
+    const tiktokBadge = getTikTokMatchBadge(item.tiktokMatchStatus);
+    const sessions = item.tiktokSessions || [];
 
     return (
-      <View style={styles.dailyCard}>
-        <View style={styles.dailyDateCol}>
-          <Text style={[styles.dailyDayNum, isSunday && { color: '#EF4444' }]}>{dayNum}</Text>
-          <Text style={[styles.dailyDayOfWeek, isSunday && { color: '#EF4444' }]}>
-            {dayOfWeekShort}
-          </Text>
+      <View style={[styles.dailyCard, isLiveDay && isWorkDay && styles.dailyCardLive]}>
+        <View style={styles.dailyCardMainRow}>
+          <View style={styles.dailyDateCol}>
+            <Text style={[styles.dailyDayNum, isSunday && { color: '#EF4444' }]}>{dayNum}</Text>
+            <Text style={[styles.dailyDayOfWeek, isSunday && { color: '#EF4444' }]}>
+              {dayOfWeekShort}
+            </Text>
+          </View>
+
+          <View style={styles.dailyInfoCol}>
+            <Text style={styles.dailyShiftName}>{item.shiftName || 'Ca hành chính'}</Text>
+            <Text style={styles.dailyTimeRow}>
+              Vào {formatTimesheetTime(item.checkInAt)} • Ra {formatTimesheetTime(item.checkOutAt)}
+              {hasOt ? ` • +${item.otHours}h OT` : ''}
+            </Text>
+          </View>
+
+          <View style={[styles.dailyStatusBadge, { backgroundColor: badgeBg }]}>
+            <Text style={[styles.dailyStatusBadgeText, { color: badgeColor }]}>{badgeText}</Text>
+          </View>
         </View>
 
-        <View style={styles.dailyInfoCol}>
-          <Text style={styles.dailyShiftName}>{item.shiftName || 'Ca hành chính'}</Text>
-          <Text style={styles.dailyTimeRow}>
-            Vào {formatTimesheetTime(item.checkInAt)} • Ra {formatTimesheetTime(item.checkOutAt)}
-            {hasOt ? ` • +${item.otHours}h OT` : ''}
-          </Text>
-        </View>
+        {isLiveDay && isWorkDay && (
+          <View style={styles.liveSection}>
+            <View style={styles.liveSectionHeader}>
+              <View style={styles.liveChannelChip}>
+                <Ionicons name="videocam-outline" size={12} color="#0F766E" />
+                <Text style={styles.liveChannelChipText} numberOfLines={1}>
+                  {item.liveChannelName || 'Chưa gán kênh Live'}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.liveMatchChip,
+                  { backgroundColor: tiktokBadge.bgColor, borderColor: tiktokBadge.borderColor },
+                ]}
+              >
+                <Text style={[styles.liveMatchChipText, { color: tiktokBadge.textColor }]}>
+                  {tiktokBadge.label}
+                </Text>
+              </View>
+            </View>
 
-        <View style={[styles.dailyStatusBadge, { backgroundColor: badgeBg }]}>
-          <Text style={[styles.dailyStatusBadgeText, { color: badgeColor }]}>{badgeText}</Text>
-        </View>
+            <View style={styles.liveMetricsGrid}>
+              <View style={styles.liveMetricBox}>
+                <Text style={styles.liveMetricLabel}>Giờ thực tế (App)</Text>
+                <Text style={styles.liveMetricValue}>{appWorkedText}</Text>
+              </View>
+              <View style={styles.liveMetricBox}>
+                <Text style={styles.liveMetricLabel}>Giờ dư (Live)</Text>
+                <Text style={styles.liveMetricValue}>{surplusText}</Text>
+              </View>
+              <View style={styles.liveMetricBox}>
+                <Text style={styles.liveMetricLabel}>Tổng TG Live</Text>
+                <Text style={[styles.liveMetricValue, { color: '#0F766E' }]}>{tiktokTotalText}</Text>
+              </View>
+            </View>
+
+            <View style={styles.tiktokWindowRow}>
+              <Ionicons name="logo-tiktok" size={12} color="#0F172A" />
+              <Text style={styles.tiktokWindowText}>
+                Phiên Live (TikTok):{' '}
+                {item.tiktokStartTime || item.tiktokEndTime
+                  ? `${formatLiveClockTime(item.tiktokStartTime)} – ${formatLiveClockTime(item.tiktokEndTime)}`
+                  : 'Chưa có dữ liệu phiên'}
+              </Text>
+            </View>
+
+            {sessions.length > 1 && (
+              <View style={styles.shortSessionsWrap}>
+                {sessions.map((sess, sIdx) => (
+                  <View key={sess.id || sess.sessionId || sIdx} style={styles.shortSessionPill}>
+                    <Text style={styles.shortSessionText}>
+                      Phiên {sIdx + 1}: {formatLiveClockTime(sess.startTime)}–{formatLiveClockTime(sess.endTime)} (
+                      {sess.durationFormatted || formatMinutesToDuration(sess.durationMinutes)})
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
       </View>
     );
   };
@@ -401,6 +495,16 @@ export function MonthlyTimesheetScreen() {
 
           {canViewCompany && (
             <View style={styles.topBarActions}>
+              {activeTab === 'COMPANY' && isCompanyLiveDept && (
+                <Pressable
+                  style={styles.tiktokTopBtn}
+                  onPress={() => setIsTikTokModalOpen(true)}
+                  hitSlop={6}
+                >
+                  <Ionicons name="logo-tiktok" size={14} color="#FFFFFF" />
+                  <Text style={styles.tiktokTopBtnText}>Import TikTok</Text>
+                </Pressable>
+              )}
               <Pressable
                 style={styles.importTopBtn}
                 onPress={() => setIsImportModalOpen(true)}
@@ -765,6 +869,21 @@ export function MonthlyTimesheetScreen() {
           }}
           month={selectedMonth}
           year={selectedYear}
+        />
+      )}
+
+      {/* ── Import TikTok Live Modal (HR / Admin - Phòng Live) ── */}
+      {canViewCompany && (
+        <ImportTikTokLiveModal
+          visible={isTikTokModalOpen}
+          onClose={() => setIsTikTokModalOpen(false)}
+          month={selectedMonth}
+          year={selectedYear}
+          departmentId={selectedDepartmentId !== 'ALL' ? selectedDepartmentId : undefined}
+          departmentName={selectedDeptObj?.name}
+          onSuccess={() => {
+            fetchTimesheet();
+          }}
         />
       )}
 
@@ -1378,5 +1497,120 @@ const styles = StyleSheet.create({
   modalItemTextActive: {
     fontWeight: '800',
     color: colors.primary,
+  },
+  tiktokTopBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#0F766E',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    marginRight: 6,
+  },
+  tiktokTopBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  dailyCardLive: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+  },
+  dailyCardMainRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  liveSection: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    gap: 8,
+  },
+  liveSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  liveChannelChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#F0FDFA',
+    borderWidth: 1,
+    borderColor: '#99F6E4',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    maxWidth: '58%',
+  },
+  liveChannelChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#0F766E',
+  },
+  liveMatchChip: {
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  liveMatchChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  liveMetricsGrid: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  liveMetricBox: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  liveMetricLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  liveMetricValue: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginTop: 2,
+  },
+  tiktokWindowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  tiktokWindowText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#1E293B',
+  },
+  shortSessionsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  shortSessionPill: {
+    backgroundColor: '#EEF2FF',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  shortSessionText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#3730A3',
   },
 });

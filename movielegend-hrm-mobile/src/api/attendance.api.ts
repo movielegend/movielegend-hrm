@@ -13,6 +13,9 @@ import type {
   CheckInPayload,
   CheckOutPayload,
   Coordinates,
+  ImportTikTokLiveResponse,
+  LiveReconciliationFields,
+  ReassignTikTokSessionPayload,
 } from '../types/attendance.types';
 
 export async function pingAttendanceServer(): Promise<{ pingMs: number; success: boolean }> {
@@ -139,7 +142,7 @@ function cleanPaginationFallback(filters: AttendanceHistoryFilters): { page?: nu
   };
 }
 
-export interface MonthlyTimesheetDailyRecord {
+export interface MonthlyTimesheetDailyRecord extends LiveReconciliationFields {
   date: string;
   dayOfWeek: string;
   isSunday: boolean;
@@ -150,6 +153,7 @@ export interface MonthlyTimesheetDailyRecord {
   lateMinutes: number;
   otHours: number;
   workedHours: number;
+  surplusMinutes?: number | null;
   leaveTitle?: string | null;
   notes?: string | null;
 }
@@ -240,5 +244,61 @@ export interface UploadTimesheetImagePayload {
 
 export async function uploadTimesheetOfficialImage(payload: UploadTimesheetImagePayload): Promise<{ success: boolean; message: string; imageUrl: string }> {
   const response = await apiClient.post<ApiResponse<{ success: boolean; message: string; imageUrl: string }>>('/attendance/timesheet/upload-image', payload);
+  return unwrapData(response);
+}
+
+export interface TikTokUploadFile {
+  uri: string;
+  name: string;
+  mimeType?: string;
+}
+
+export interface ImportTikTokLivePayload {
+  month: number;
+  year: number;
+  departmentId?: string;
+  files: TikTokUploadFile[];
+}
+
+export async function importTikTokLiveSessions(
+  payload: ImportTikTokLivePayload
+): Promise<ImportTikTokLiveResponse> {
+  const formData = new FormData();
+  formData.append('month', String(payload.month));
+  formData.append('year', String(payload.year));
+  if (payload.departmentId) {
+    formData.append('departmentId', payload.departmentId);
+  }
+
+  payload.files.forEach((file) => {
+    formData.append('files', {
+      uri: file.uri,
+      name: file.name,
+      type:
+        file.mimeType ||
+        (file.name.toLowerCase().endsWith('.csv')
+          ? 'text/csv'
+          : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+    } as unknown as Blob);
+  });
+
+  const response = await apiClient.post<ApiResponse<ImportTikTokLiveResponse>>(
+    '/attendance/tiktok-live/import',
+    formData,
+    {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60_000,
+    }
+  );
+  return unwrapData(response);
+}
+
+export async function reassignTikTokLiveSession(
+  payload: ReassignTikTokSessionPayload
+): Promise<AttendanceRecord> {
+  const response = await apiClient.patch<ApiResponse<AttendanceRecord>>(
+    '/attendance/tiktok-live/reassign',
+    payload
+  );
   return unwrapData(response);
 }
