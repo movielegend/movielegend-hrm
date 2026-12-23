@@ -572,8 +572,9 @@ Hãy đọc hình ảnh hợp đồng được đính kèm, bóc tách các thô
 
     if (!contract || !contract.contractTemplateVersion) return null;
 
-    const rawUrl = contract.signedFileUrl || contract.draftFileUrl || contract.contractTemplateVersion.templateFileUrl || '';
-    const storageKey = (contract.signedFileUrl || contract.draftFileUrl) ? '' : (contract.contractTemplateVersion.storageKey || '');
+    // Luôn nạp từ phôi PDF gốc để tránh vẽ chồng chữ lên draftFileUrl/signedFileUrl khi ký nhiều bước
+    const rawUrl = contract.contractTemplateVersion.templateFileUrl || '';
+    const storageKey = contract.contractTemplateVersion.storageKey || '';
 
     let existingPdfBytes: Buffer | null = null;
     
