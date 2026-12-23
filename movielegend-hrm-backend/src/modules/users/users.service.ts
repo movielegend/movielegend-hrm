@@ -56,6 +56,12 @@ export class UsersService {
       if (dto.avatarUrl !== undefined) {
         profileUpdate.avatarUrl = dto.avatarUrl;
       }
+      if (dto.idCardFrontUrl !== undefined) {
+        profileUpdate.idCardFrontUrl = dto.idCardFrontUrl;
+      }
+      if (dto.idCardBackUrl !== undefined) {
+        profileUpdate.idCardBackUrl = dto.idCardBackUrl;
+      }
       if (targetFullName !== undefined && targetFullName !== '') {
         profileUpdate.fullName = targetFullName;
       }
@@ -73,6 +79,8 @@ export class UsersService {
                   create: {
                     fullName: targetFullName || 'Người dùng',
                     avatarUrl: dto.avatarUrl,
+                    idCardFrontUrl: dto.idCardFrontUrl,
+                    idCardBackUrl: dto.idCardBackUrl,
                     idCardNumber: `USER_${actor.userId}`,
                   },
                 },

@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { Request } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Public } from '../../common/decorators/public.decorator';
 import { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { UploadsService } from './uploads.service';
 
@@ -31,5 +32,21 @@ export class UploadsController {
   @Post()
   upload(@Req() request: UploadRequest) {
     return this.uploadsService.uploadFromRequest(request, request.user);
+  }
+
+  @Public()
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: {
+        file: { type: 'string', format: 'binary' },
+      },
+    },
+  })
+  @Post('registration-id-card')
+  uploadRegistrationIdCard(@Req() request: UploadRequest) {
+    return this.uploadsService.uploadPublicRegistrationFile(request);
   }
 }

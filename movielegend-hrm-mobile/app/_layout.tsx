@@ -16,6 +16,7 @@ import { AlertProvider } from '../src/contexts/AlertContext';
 import { ActiveChatProvider } from '../src/contexts/ActiveChatContext';
 import { InAppChatNotificationBanner } from '../src/components/InAppChatNotificationBanner';
 import { CustomAlert, CustomAlertProvider } from '../src/components/CustomAlert';
+import { ChristmasGreetingModal } from '../src/components/seasonal/ChristmasGreetingModal';
 
 LogBox.ignoreLogs([
   'expo-notifications: Android Push notifications',
@@ -76,6 +77,7 @@ export default function RootLayout() {
                         <Stack screenOptions={{ headerShown: false }} />
                         <ToastWrapper />
                         <InAppChatNotificationBanner />
+                        <ChristmasGreetingModal />
                         <CustomAlertProvider />
                       </PushNotificationWrapper>
                     </UserGuideManager>

@@ -80,7 +80,7 @@ export function AttendanceCheckpointView({
   cameraTitle,
   confirmLabel,
   confirmAccentColor,
-  hideClockPill = false,
+  hideClockPill = true,
   onBack,
   banner,
   location,
@@ -112,7 +112,7 @@ export function AttendanceCheckpointView({
 
   const { time, date } = formatLiveClock(now);
   const isCheckOut = mode === 'out';
-  const ctaColor = confirmAccentColor ?? (isCheckOut ? '#BE123C' : colors.primary);
+  const ctaColor = confirmAccentColor ?? colors.primary;
 
   const gpsReady = Boolean(location && !locationError);
 
@@ -134,7 +134,7 @@ export function AttendanceCheckpointView({
         </View>
 
         {hideClockPill ? (
-          <View style={{ width: 40 }} />
+          <View style={{ width: 38 }} />
         ) : (
           <View style={styles.clockPill}>
             <View

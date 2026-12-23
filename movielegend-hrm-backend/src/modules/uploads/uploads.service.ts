@@ -95,6 +95,53 @@ export class UploadsService {
     }
   }
 
+  async uploadPublicRegistrationFile(request: Request) {
+    const parsed = await parseMultipartRequest(request);
+    if (!parsed.file) throw badRequest('UPLOAD_FILE_REQUIRED', 'Vui lòng chọn ảnh CCCD để tải lên');
+
+    const policy = {
+      purpose: UploadPurpose.EMPLOYEE_DOCUMENT,
+      maxSize: 10 * 1024 * 1024,
+      mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
+      extensions: ['.jpg', '.jpeg', '.png', '.webp'],
+    };
+    validateFile(parsed.file, policy);
+
+    const extension = extensionFor(parsed.file.fileName, parsed.file.mimeType);
+    const storageKey = `id_card_registration/${new Date().toISOString().slice(0, 10)}/${randomUUID()}${extension}`;
+    const checksum = createHash('sha256').update(parsed.file.buffer).digest('hex');
+    const storageEngine = this.getStorageEngine(UploadPurpose.EMPLOYEE_DOCUMENT);
+
+    const stored = await storageEngine
+      .upload({
+        buffer: parsed.file.buffer,
+        fileName: parsed.file.fileName,
+        mimeType: parsed.file.mimeType,
+        storageKey,
+      })
+      .catch(() => {
+        throw new InternalServerErrorException({ code: 'UPLOAD_STORAGE_FAILED', message: 'Storage failed' });
+      });
+
+    try {
+      const record = await this.prisma.uploadedFile.create({
+        data: {
+          purpose: UploadPurpose.EMPLOYEE_DOCUMENT,
+          fileName: safeOriginalName(parsed.file.fileName),
+          storageKey: stored.storageKey,
+          fileUrl: stored.fileUrl,
+          mimeType: parsed.file.mimeType,
+          size: parsed.file.buffer.length,
+          checksum,
+        },
+      });
+      return toDto(record);
+    } catch (error) {
+      await storageEngine.delete(stored.storageKey);
+      throw error;
+    }
+  }
+
   async uploadFromBuffer(
     buffer: Buffer,
     fileName: string,

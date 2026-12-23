@@ -19,6 +19,8 @@ export interface RegistrationFormValues {
   password: string;
   confirmPassword: string;
   idCardNumber: string;
+  idCardFrontUri: string;
+  idCardBackUri: string;
   dateOfBirth?: string | undefined;
   gender?: Gender | undefined;
   joinDate?: string | undefined;
@@ -32,6 +34,8 @@ export interface RegisterPayload {
   email?: string | undefined;
   password: string;
   idCardNumber: string;
+  idCardFrontFileId: string;
+  idCardBackFileId: string;
   dateOfBirth?: string | undefined;
   gender?: Gender | undefined;
   joinDate?: string | undefined;

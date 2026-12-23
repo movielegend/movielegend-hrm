@@ -7,6 +7,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
 import ImageView from '../../components/ImageViewer/ImageViewer';
 import { resolveFileUrl } from '../../utils/url';
 import { spacing } from '../../theme/spacing';
@@ -34,6 +35,7 @@ export function LeaderApprovalScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { user: currentUser } = useAuth();
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [reopenDisburseAfterZoom, setReopenDisburseAfterZoom] = useState(false);
   const [disbursementProofUri, setDisbursementProofUri] = useState<string | null>(null);
   const [isUploadingProof, setIsUploadingProof] = useState(false);
   const scrollViewRef = useRef<ScrollView>(null);
@@ -102,13 +104,32 @@ export function LeaderApprovalScreen() {
 
   const { showAlert } = useAppAlert();
 
+  const normalizeProofImageUri = async (rawUri: string): Promise<string> => {
+    try {
+      const result = await ImageManipulator.manipulateAsync(
+        rawUri,
+        [{ resize: { width: 1200 } }],
+        { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG }
+      );
+      return result.uri || rawUri;
+    } catch {
+      return rawUri;
+    }
+  };
+
   const handlePickDisbursementProof = async () => {
+    const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permissionResult.granted) {
+      showAlert('Quyền truy cập', 'Vui lòng cấp quyền thư viện ảnh để chọn ảnh bill thanh toán.');
+      return;
+    }
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       quality: 0.8,
     });
     if (!result.canceled && result.assets && result.assets.length > 0 && result.assets[0]?.uri) {
-      setDisbursementProofUri(result.assets[0].uri);
+      const normalizedUri = await normalizeProofImageUri(result.assets[0].uri);
+      setDisbursementProofUri(normalizedUri);
     }
   };
 
@@ -119,10 +140,12 @@ export function LeaderApprovalScreen() {
       return;
     }
     const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ['images'],
       quality: 0.8,
     });
     if (!result.canceled && result.assets && result.assets.length > 0 && result.assets[0]?.uri) {
-      setDisbursementProofUri(result.assets[0].uri);
+      const normalizedUri = await normalizeProofImageUri(result.assets[0].uri);
+      setDisbursementProofUri(normalizedUri);
     }
   };
 
@@ -2317,7 +2340,33 @@ export function LeaderApprovalScreen() {
 
                 {disbursementProofUri ? (
                   <View style={styles.billPreviewContainer}>
-                    <Image source={{ uri: disbursementProofUri }} style={styles.billPreviewImage} resizeMode="cover" />
+                    <TouchableOpacity
+                      activeOpacity={0.9}
+                      onPress={() => {
+                        setReopenDisburseAfterZoom(true);
+                        setIsDisburseModalOpen(false);
+                        setSelectedImage(disbursementProofUri);
+                      }}
+                    >
+                      <Image source={{ uri: disbursementProofUri }} style={styles.billPreviewImage} resizeMode="cover" />
+                      <View
+                        style={{
+                          position: 'absolute',
+                          right: 8,
+                          bottom: 8,
+                          backgroundColor: 'rgba(15, 23, 42, 0.65)',
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
+                          borderRadius: 12,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 4,
+                        }}
+                      >
+                        <MaterialCommunityIcons name="magnify-plus-outline" size={14} color="#FFFFFF" />
+                        <Text style={{ fontSize: 11, fontWeight: '600', color: '#FFFFFF' }}>Phóng to</Text>
+                      </View>
+                    </TouchableOpacity>
                     <View style={styles.billPreviewActions}>
                       <TouchableOpacity 
                         style={styles.billChangeBtn}
@@ -3049,7 +3098,13 @@ export function LeaderApprovalScreen() {
         images={[{ uri: selectedImage || '' }]}
         imageIndex={0}
         visible={!!selectedImage}
-        onRequestClose={() => setSelectedImage(null)}
+        onRequestClose={() => {
+          setSelectedImage(null);
+          if (reopenDisburseAfterZoom) {
+            setReopenDisburseAfterZoom(false);
+            setIsDisburseModalOpen(true);
+          }
+        }}
       />
     </KeyboardAvoidingView>
   );

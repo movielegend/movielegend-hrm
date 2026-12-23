@@ -37,6 +37,8 @@ export function useCreateEmployeeRequest() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['employee-requests'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.notifications() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.notificationUnreadCount() });
     },
   });
 }
@@ -46,6 +48,8 @@ export function useEmployeeRequestById(id: string) {
     queryKey: ['employee-request', id],
     queryFn: () => getEmployeeRequestById(id),
     enabled: !!id,
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
 }
 
@@ -70,9 +74,20 @@ export function useApproveEmployeeRequest() {
       }
       return approveEmployeeRequest(arg.id, arg.payload);
     },
-    onSuccess: (data) => {
+    onSuccess: (data, variables) => {
+      const targetId = (data as any)?.id || (typeof variables === 'string' ? variables : variables.id);
+      if (data && targetId) {
+        queryClient.setQueryData(['employee-request', targetId], (old: any) =>
+          old ? { ...old, ...data } : data
+        );
+      }
       void queryClient.invalidateQueries({ queryKey: ['employee-requests'] });
-      void queryClient.invalidateQueries({ queryKey: ['employee-request', data.id] });
+      if (targetId) {
+        void queryClient.invalidateQueries({ queryKey: ['employee-request', targetId] });
+      }
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.notifications() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.notificationUnreadCount() });
     },
   });
 }
@@ -86,9 +101,20 @@ export function useRejectEmployeeRequest() {
       }
       return rejectEmployeeRequest(arg.id, arg.payload);
     },
-    onSuccess: (data) => {
+    onSuccess: (data, variables) => {
+      const targetId = (data as any)?.id || (typeof variables === 'string' ? variables : variables.id);
+      if (data && targetId) {
+        queryClient.setQueryData(['employee-request', targetId], (old: any) =>
+          old ? { ...old, ...data } : data
+        );
+      }
       void queryClient.invalidateQueries({ queryKey: ['employee-requests'] });
-      void queryClient.invalidateQueries({ queryKey: ['employee-request', data.id] });
+      if (targetId) {
+        void queryClient.invalidateQueries({ queryKey: ['employee-request', targetId] });
+      }
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.notifications() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.notificationUnreadCount() });
     },
   });
 }

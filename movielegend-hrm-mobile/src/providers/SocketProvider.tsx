@@ -107,6 +107,13 @@ export function SocketProvider({ children }: PropsWithChildren) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.notifications() });
         void queryClient.invalidateQueries({ queryKey: queryKeys.notificationUnreadCount() });
 
+        const requestId = payload?.metadata?.requestId;
+        if (requestId) {
+          void queryClient.invalidateQueries({ queryKey: ['employee-requests'] });
+          void queryClient.invalidateQueries({ queryKey: ['employee-request', requestId] });
+          void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+        }
+
         const isChat = payload?.type === 'CHAT_MESSAGE' || payload?.metadata?.groupId;
         const chatGroupId = payload?.metadata?.groupId;
 

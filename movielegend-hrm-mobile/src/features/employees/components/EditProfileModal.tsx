@@ -12,8 +12,10 @@ import {
   ScrollView,
 } from 'react-native';
 import { apiClient } from '../../../api/client';
+import { uploadFile } from '../../../api/uploads.api';
 import { useAuth } from '../../../providers/AuthProvider';
 import { CustomAlert } from '../../../components/CustomAlert';
+import { IdCardImagePicker } from '../../../components/common/IdCardImagePicker';
 
 export interface EditProfileModalProps {
   visible: boolean;
@@ -22,6 +24,8 @@ export interface EditProfileModalProps {
   initialName?: string;
   initialPhone?: string;
   initialEmail?: string;
+  initialIdCardFrontUrl?: string;
+  initialIdCardBackUrl?: string;
 }
 
 export function EditProfileModal({
@@ -31,12 +35,16 @@ export function EditProfileModal({
   initialName = '',
   initialPhone = '',
   initialEmail = '',
+  initialIdCardFrontUrl = '',
+  initialIdCardBackUrl = '',
 }: EditProfileModalProps) {
   const [editForm, setEditForm] = useState({
     fullName: '',
     phone: '',
     email: '',
   });
+  const [idCardFrontUri, setIdCardFrontUri] = useState<string | null>(null);
+  const [idCardBackUri, setIdCardBackUri] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const { reloadProfile } = useAuth();
 
@@ -47,8 +55,18 @@ export function EditProfileModal({
         phone: initialPhone || '',
         email: initialEmail || '',
       });
+      setIdCardFrontUri(initialIdCardFrontUrl || null);
+      setIdCardBackUri(initialIdCardBackUrl || null);
     }
-  }, [visible, initialFullName, initialName, initialPhone, initialEmail]);
+  }, [
+    visible,
+    initialFullName,
+    initialName,
+    initialPhone,
+    initialEmail,
+    initialIdCardFrontUrl,
+    initialIdCardBackUrl,
+  ]);
 
   const handleSave = async () => {
     const trimmedFullName = editForm.fullName.trim();
@@ -72,11 +90,43 @@ export function EditProfileModal({
 
     try {
       setIsSaving(true);
+
+      const isLocalUri = (uri: string | null) =>
+        Boolean(uri && (uri.startsWith('file://') || uri.startsWith('content://') || uri.startsWith('data:')));
+
+      let nextFrontUrl: string | null | undefined = undefined;
+      if (isLocalUri(idCardFrontUri) && idCardFrontUri) {
+        const uploaded = await uploadFile({
+          uri: idCardFrontUri,
+          name: `cccd-front-${Date.now()}.jpg`,
+          mimeType: 'image/jpeg',
+          purpose: 'EMPLOYEE_DOCUMENT',
+        });
+        nextFrontUrl = uploaded.fileUrl;
+      } else if (idCardFrontUri !== (initialIdCardFrontUrl || null)) {
+        nextFrontUrl = idCardFrontUri;
+      }
+
+      let nextBackUrl: string | null | undefined = undefined;
+      if (isLocalUri(idCardBackUri) && idCardBackUri) {
+        const uploaded = await uploadFile({
+          uri: idCardBackUri,
+          name: `cccd-back-${Date.now()}.jpg`,
+          mimeType: 'image/jpeg',
+          purpose: 'EMPLOYEE_DOCUMENT',
+        });
+        nextBackUrl = uploaded.fileUrl;
+      } else if (idCardBackUri !== (initialIdCardBackUrl || null)) {
+        nextBackUrl = idCardBackUri;
+      }
+
       await apiClient.patch('/users/me', {
         fullName: trimmedFullName,
         name: trimmedFullName,
         phone: trimmedPhone,
         email: trimmedEmail,
+        ...(nextFrontUrl !== undefined ? { idCardFrontUrl: nextFrontUrl ?? '' } : {}),
+        ...(nextBackUrl !== undefined ? { idCardBackUrl: nextBackUrl ?? '' } : {}),
       });
       await reloadProfile();
       CustomAlert.alert('Thành công', 'Cập nhật thông tin thành công.', [
@@ -104,7 +154,7 @@ export function EditProfileModal({
           <View style={styles.dragHandle} />
           <Text style={styles.modalTitle}>Chỉnh sửa thông tin</Text>
           <Text style={styles.modalSubtitle}>
-            Cập nhật họ và tên, số điện thoại hoặc email liên hệ của bạn.
+            Cập nhật họ tên, liên hệ và ảnh CCCD 2 mặt của bạn.
           </Text>
 
           <ScrollView
@@ -150,6 +200,16 @@ export function EditProfileModal({
                 autoCapitalize="none"
                 placeholder="Nhập địa chỉ email"
                 placeholderTextColor="#94A3B8"
+              />
+            </View>
+
+            <View style={styles.inputGroup}>
+              <IdCardImagePicker
+                frontUri={idCardFrontUri}
+                backUri={idCardBackUri}
+                onChangeFront={setIdCardFrontUri}
+                onChangeBack={setIdCardBackUri}
+                disabled={isSaving}
               />
             </View>
 

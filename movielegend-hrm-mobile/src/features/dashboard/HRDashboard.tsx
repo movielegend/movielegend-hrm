@@ -57,6 +57,7 @@ import { isAccountingLeader } from '../../utils/role-routing';
 import { AllServicesModal, renderAppIcon } from './components/AllServicesModal';
 import { DashboardNewsCarousel } from './components/DashboardNewsCarousel';
 import { LiveClockText } from '../../components/common/LiveClockText';
+import { SeasonalSnowOverlay } from '../../components/seasonal/SeasonalSnowOverlay';
 import { useTabBarScroll } from '../../components/navigation/tabBarVisibility';
 import { useBranches } from '../../api/branches.api';
 import { SelectModal, type SelectOption } from '../../components/SelectModal';
@@ -338,6 +339,7 @@ export function HRDashboard() {
         <View style={[styles.glossyHeader, { paddingTop: Math.max(insets.top, 16) + 6 }]}>
           {/* Subtle Decorative Wave Curve Background - Matching Profile */}
           <View style={styles.decorativeCurve} />
+          <SeasonalSnowOverlay bottomInset={68} />
 
           {/* Brand Identity: movielegend PEOPLE */}
           <View style={styles.brandRow}>

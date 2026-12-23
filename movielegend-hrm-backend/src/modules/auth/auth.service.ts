@@ -128,17 +128,22 @@ export class AuthService {
       if (existingCard) throw conflict('DUPLICATE_ID_CARD', 'CCCD đã tồn tại');
       if (!department) throw badRequest('DEPARTMENT_NOT_FOUND', 'Phòng ban không tồn tại hoặc đã ngừng hoạt động');
 
-      let idCardFrontUrl: string | undefined;
-      let idCardBackUrl: string | undefined;
+      const frontFile = dto.idCardFrontFileId
+        ? await tx.uploadedFile.findUnique({ where: { id: dto.idCardFrontFileId } })
+        : null;
+      const backFile = dto.idCardBackFileId
+        ? await tx.uploadedFile.findUnique({ where: { id: dto.idCardBackFileId } })
+        : null;
 
-      if (dto.idCardFrontFileId) {
-        const frontFile = await tx.uploadedFile.findUnique({ where: { id: dto.idCardFrontFileId } });
-        if (frontFile) idCardFrontUrl = frontFile.fileUrl;
+      if (!frontFile || !backFile) {
+        throw badRequest(
+          'ID_CARD_IMAGES_REQUIRED',
+          'Vui lòng tải lên đầy đủ ảnh CCCD mặt trước và mặt sau',
+        );
       }
-      if (dto.idCardBackFileId) {
-        const backFile = await tx.uploadedFile.findUnique({ where: { id: dto.idCardBackFileId } });
-        if (backFile) idCardBackUrl = backFile.fileUrl;
-      }
+
+      const idCardFrontUrl = frontFile.fileUrl;
+      const idCardBackUrl = backFile.fileUrl;
 
       const passwordHash = await bcrypt.hash(dto.password, 12);
       const userCode = await this.prisma.nextUserCode(tx);
@@ -705,6 +710,9 @@ export class AuthService {
       phone: user.phone,
       email: user.email,
       avatarUrl: user.profile?.avatarUrl,
+      idCardNumber: user.profile?.idCardNumber ?? null,
+      idCardFrontUrl: user.profile?.idCardFrontUrl ?? null,
+      idCardBackUrl: user.profile?.idCardBackUrl ?? null,
       joinDate: user.profile?.joinDate ? user.profile.joinDate.toISOString() : (primaryDepartment?.joinedAt ? primaryDepartment.joinedAt.toISOString() : user.createdAt.toISOString()),
       createdAt: user.createdAt.toISOString(),
       roles,
