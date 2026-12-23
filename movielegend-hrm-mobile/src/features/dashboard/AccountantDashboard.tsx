@@ -49,6 +49,7 @@ import { isAccountingLeader } from '../../utils/role-routing';
 import { AllServicesModal, renderAppIcon } from './components/AllServicesModal';
 import { DashboardNewsCarousel } from './components/DashboardNewsCarousel';
 import { LiveClockText } from '../../components/common/LiveClockText';
+import { SeasonalSnowOverlay } from '../../components/seasonal/SeasonalSnowOverlay';
 import { useTabBarScroll } from '../../components/navigation/tabBarVisibility';
 import { useBranches } from '../../api/branches.api';
 import { SelectModal, type SelectOption } from '../../components/SelectModal';
@@ -290,6 +291,7 @@ export function AccountantDashboard() {
         {/* ================= 1. HEADER (#102739 - Matching HR & People Exactly) ================= */}
         <View style={[styles.glossyHeader, { paddingTop: Math.max(insets.top, 16) + 6 }]}>
           <View style={styles.decorativeCurve} />
+          <SeasonalSnowOverlay bottomInset={16} />
 
           {/* Brand Identity: movielegend PEOPLE */}
           <View style={styles.brandRow}>

@@ -29,6 +29,16 @@ export class UpdateMeDto {
   @IsString()
   @IsUrl()
   avatarUrl?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  idCardFrontUrl?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  idCardBackUrl?: string;
 }
 
 export class UpdateFaceDto {

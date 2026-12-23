@@ -36,6 +36,7 @@ export interface UploadFileInput {
   name: string;
   mimeType: string;
   purpose: UploadPurpose;
+  endpointPath?: string | undefined;
   signal?: AbortSignal | undefined;
   onProgress?: ((progress: UploadProgress) => void) | undefined;
   file?: any;

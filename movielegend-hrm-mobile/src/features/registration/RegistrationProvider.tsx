@@ -8,6 +8,8 @@ const defaultValues: RegistrationFormValues = {
   password: '',
   confirmPassword: '',
   idCardNumber: '',
+  idCardFrontUri: '',
+  idCardBackUri: '',
   dateOfBirth: '',
   gender: undefined,
   joinDate: '',

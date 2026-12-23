@@ -137,6 +137,17 @@ export function AttendanceCamera({
       insetsBottom={insets.bottom}
       ovalCenterRatio={0.41}
       status={scanStatus}
+      centerOverlay={
+        <View style={styles.filterOverlayClip} pointerEvents="none">
+          <LinearGradient
+            colors={['rgba(255, 245, 242, 0.18)', 'rgba(255, 232, 228, 0.10)']}
+            start={{ x: 0.2, y: 0 }}
+            end={{ x: 0.8, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={styles.filterRingGlow} />
+        </View>
+      }
     >
       {/* Top Header Scrim */}
       <LinearGradient
@@ -426,5 +437,24 @@ const styles = StyleSheet.create({
     color: '#64748B',
     textAlign: 'center',
     lineHeight: 19,
+  },
+  filterOverlayClip: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  filterRingGlow: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: 999,
+    borderWidth: 5,
+    borderColor: 'rgba(255, 248, 246, 0.48)',
   },
 });

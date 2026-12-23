@@ -13,6 +13,8 @@ export const accountSchema = z.object({
 
 export const profileSchema = z.object({
   idCardNumber: z.string().regex(/^[0-9]{12}$/, 'Số CCCD phải bao gồm đúng 12 chữ số'),
+  idCardFrontUri: z.string().min(1, 'Vui lòng chụp hoặc tải ảnh CCCD mặt trước'),
+  idCardBackUri: z.string().min(1, 'Vui lòng chụp hoặc tải ảnh CCCD mặt sau'),
   dateOfBirth: z.string().optional().or(z.literal('')),
   gender: z.enum(['MALE', 'FEMALE', 'OTHER']).optional(),
   joinDate: z.string().optional().or(z.literal('')),

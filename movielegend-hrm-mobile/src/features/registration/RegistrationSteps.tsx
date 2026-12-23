@@ -22,7 +22,9 @@ import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { registerEmployee, checkAccountAvailability } from '../../api/registration.api';
-import { uploadFile } from '../../api/uploads.api';
+import { uploadFile, uploadRegistrationIdCard } from '../../api/uploads.api';
+import { IdCardImagePicker } from '../../components/common/IdCardImagePicker';
+import ImageView from 'react-native-image-viewing';
 import { PrimaryButton, SecondaryButton } from '../../components/Buttons';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
@@ -45,7 +47,10 @@ import { accountSchema, departmentSchema, faceSchema, profileSchema } from './re
 import { facePoseLabels, useRegistration } from './RegistrationProvider';
 
 type AccountStepValues = z.infer<typeof accountSchema>;
-type ProfileStepValues = Pick<RegistrationFormValues, 'idCardNumber' | 'dateOfBirth' | 'gender' | 'joinDate'>;
+type ProfileStepValues = Pick<
+  RegistrationFormValues,
+  'idCardNumber' | 'idCardFrontUri' | 'idCardBackUri' | 'dateOfBirth' | 'gender' | 'joinDate'
+>;
 type DepartmentStepValues = Pick<RegistrationFormValues, 'requestedDepartmentId'>;
 
 export function RegistrationIntroScreen() {
@@ -520,6 +525,8 @@ export function RegistrationPersonalScreen() {
     resolver: zodResolver(profileSchema),
     defaultValues: {
       idCardNumber: values.idCardNumber,
+      idCardFrontUri: values.idCardFrontUri || '',
+      idCardBackUri: values.idCardBackUri || '',
       dateOfBirth: values.dateOfBirth,
       gender: values.gender,
       joinDate: values.joinDate || '',
@@ -528,6 +535,8 @@ export function RegistrationPersonalScreen() {
 
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [showJoinDatePicker, setShowJoinDatePicker] = useState(false);
+  const idCardFrontUri = watch('idCardFrontUri');
+  const idCardBackUri = watch('idCardBackUri');
   const dob = watch('dateOfBirth');
   const gender = watch('gender');
   const joinDate = watch('joinDate');
@@ -667,6 +676,23 @@ export function RegistrationPersonalScreen() {
             />
             {errors.idCardNumber ? <Text style={{ color: '#EF4444', fontSize: 12, marginTop: 4, marginLeft: 4 }}>{errors.idCardNumber.message}</Text> : null}
           </View>
+
+          {/* Ảnh CCCD 2 mặt (bắt buộc) */}
+          <IdCardImagePicker
+            frontUri={idCardFrontUri}
+            backUri={idCardBackUri}
+            onChangeFront={(uri) => {
+              clearErrors('idCardFrontUri');
+              setValue('idCardFrontUri', uri || '', { shouldValidate: true });
+            }}
+            onChangeBack={(uri) => {
+              clearErrors('idCardBackUri');
+              setValue('idCardBackUri', uri || '', { shouldValidate: true });
+            }}
+            required
+            frontError={errors.idCardFrontUri?.message}
+            backError={errors.idCardBackUri?.message}
+          />
 
           {/* Ngày sinh */}
           <View>
@@ -1385,33 +1411,46 @@ export function RegistrationReviewScreen() {
   const { data: deptData } = usePublicDepartments();
   const selectedDept = deptData?.items?.find((d) => d.id === values.requestedDepartmentId);
 
+  const [uploadingIdCards, setUploadingIdCards] = useState(false);
+  const [reviewZoomIndex, setReviewZoomIndex] = useState<number | null>(null);
   const canSubmit = accountSchema.safeParse(values).success && profileSchema.safeParse(values).success && departmentSchema.safeParse(values).success;
   async function submit() {
     Keyboard.dismiss();
-    const payload: RegisterPayload = {
-      fullName: values.fullName,
-      phone: values.phone,
-      ...(values.email ? { email: values.email } : {}),
-      password: values.password,
-      idCardNumber: values.idCardNumber,
-      ...(values.dateOfBirth ? { dateOfBirth: values.dateOfBirth } : {}),
-      ...(values.gender ? { gender: values.gender } : {}),
-      ...(values.joinDate ? { joinDate: values.joinDate } : {}),
-      requestedDepartmentId: values.requestedDepartmentId,
-      ...(values.faceImages?.length ? {
-        faceImages: values.faceImages.map((img) => ({
-          pose: img.pose,
-          imageUrl: img.imageUrl,
-          fileId: img.uploadedFileId,
-        }))
-      } : {}),
-    };
+    if (!values.idCardFrontUri || !values.idCardBackUri) return;
+    setUploadingIdCards(true);
     try {
+      const [frontUpload, backUpload] = await Promise.all([
+        uploadRegistrationIdCard(values.idCardFrontUri, 'front'),
+        uploadRegistrationIdCard(values.idCardBackUri, 'back'),
+      ]);
+
+      const payload: RegisterPayload = {
+        fullName: values.fullName,
+        phone: values.phone,
+        ...(values.email ? { email: values.email } : {}),
+        password: values.password,
+        idCardNumber: values.idCardNumber,
+        idCardFrontFileId: frontUpload.fileId,
+        idCardBackFileId: backUpload.fileId,
+        ...(values.dateOfBirth ? { dateOfBirth: values.dateOfBirth } : {}),
+        ...(values.gender ? { gender: values.gender } : {}),
+        ...(values.joinDate ? { joinDate: values.joinDate } : {}),
+        requestedDepartmentId: values.requestedDepartmentId,
+        ...(values.faceImages?.length ? {
+          faceImages: values.faceImages.map((img) => ({
+            pose: img.pose,
+            imageUrl: img.imageUrl,
+            fileId: img.uploadedFileId,
+          }))
+        } : {}),
+      };
       await mutation.mutateAsync(payload);
       reset();
       router.replace('/register/success');
     } catch {
       // Mutation state renders the normalized error.
+    } finally {
+      setUploadingIdCards(false);
     }
   }
   return (
@@ -1472,6 +1511,22 @@ export function RegistrationReviewScreen() {
               <Text style={{ fontSize: 15, fontWeight: '700', color: '#0F172A' }}>Hồ sơ</Text>
             </View>
             <Text style={{ fontSize: 14, color: '#475569', marginBottom: 6 }}><Text style={{ fontWeight: '600', color: '#0F172A' }}>CCCD:</Text> ********{values.idCardNumber.slice(-4)}</Text>
+            {(values.idCardFrontUri || values.idCardBackUri) ? (
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 4, marginBottom: 8 }}>
+                {values.idCardFrontUri ? (
+                  <Pressable style={{ flex: 1 }} onPress={() => setReviewZoomIndex(0)}>
+                    <Text style={{ fontSize: 12, fontWeight: '600', color: '#64748B', marginBottom: 4 }}>Mặt trước</Text>
+                    <Image source={{ uri: values.idCardFrontUri }} style={{ width: '100%', height: 78, borderRadius: 8, backgroundColor: '#E2E8F0' }} resizeMode="cover" />
+                  </Pressable>
+                ) : null}
+                {values.idCardBackUri ? (
+                  <Pressable style={{ flex: 1 }} onPress={() => setReviewZoomIndex(values.idCardFrontUri ? 1 : 0)}>
+                    <Text style={{ fontSize: 12, fontWeight: '600', color: '#64748B', marginBottom: 4 }}>Mặt sau</Text>
+                    <Image source={{ uri: values.idCardBackUri }} style={{ width: '100%', height: 78, borderRadius: 8, backgroundColor: '#E2E8F0' }} resizeMode="cover" />
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
             {values.dateOfBirth ? (
               <Text style={{ fontSize: 14, color: '#475569', marginBottom: 6 }}>
                 <Text style={{ fontWeight: '600', color: '#0F172A' }}>Ngày sinh:</Text> {(() => {
@@ -1508,10 +1563,10 @@ export function RegistrationReviewScreen() {
 
           {/* Button */}
           <Pressable
-            disabled={!canSubmit || mutation.isPending}
+            disabled={!canSubmit || mutation.isPending || uploadingIdCards}
             onPress={() => void submit()}
             style={{
-              backgroundColor: (!canSubmit || mutation.isPending) ? '#9BA7B6' : '#0F2231',
+              backgroundColor: (!canSubmit || mutation.isPending || uploadingIdCards) ? '#9BA7B6' : '#0F2231',
               height: 50,
               borderRadius: 10,
               alignItems: 'center',
@@ -1519,12 +1574,23 @@ export function RegistrationReviewScreen() {
               marginTop: 10,
             }}
           >
-            {mutation.isPending ? (
+            {mutation.isPending || uploadingIdCards ? (
               <ActivityIndicator color="#FFFFFF" size="small" />
             ) : (
               <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '700' }}>Gửi đăng ký</Text>
             )}
           </Pressable>
+          <ImageView
+            images={[
+              ...(values.idCardFrontUri ? [{ uri: values.idCardFrontUri }] : []),
+              ...(values.idCardBackUri ? [{ uri: values.idCardBackUri }] : []),
+            ]}
+            imageIndex={reviewZoomIndex ?? 0}
+            visible={reviewZoomIndex !== null}
+            onRequestClose={() => setReviewZoomIndex(null)}
+            swipeToCloseEnabled
+            doubleTapToZoomEnabled
+          />
         </View>
 
         {/* Footer */}

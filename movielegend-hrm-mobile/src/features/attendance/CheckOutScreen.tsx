@@ -211,8 +211,6 @@ export function CheckOutScreen() {
         title="Ra ca"
         cameraTitle="Xác thực khuôn mặt ra ca"
         confirmLabel="Xác nhận ra ca"
-        confirmAccentColor={isLiveDepartment ? '#102739' : undefined}
-        hideClockPill={isLiveDepartment}
         onBack={() => router.back()}
         location={location}
         locationError={locationError}

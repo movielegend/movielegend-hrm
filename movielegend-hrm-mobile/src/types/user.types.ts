@@ -34,6 +34,9 @@ export interface AuthUser {
   phone: string;
   email?: string | null;
   avatarUrl?: string | null;
+  idCardNumber?: string | null;
+  idCardFrontUrl?: string | null;
+  idCardBackUrl?: string | null;
   roles: UserRole[];
   permissions: string[];
   scopes?: UserScope[];

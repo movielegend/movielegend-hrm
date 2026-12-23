@@ -5,10 +5,23 @@ import { getAccessToken } from '../storage/secure-token.storage';
 import { assertApiUrl } from '../constants/env';
 import { normalizeAndCompressImage } from '../utils/image';
 
+export async function uploadRegistrationIdCard(
+  uri: string,
+  side: 'front' | 'back',
+): Promise<UploadedFileDto> {
+  return uploadFile({
+    uri,
+    name: `cccd-${side}-${Date.now()}.jpg`,
+    mimeType: 'image/jpeg',
+    purpose: 'EMPLOYEE_DOCUMENT',
+    endpointPath: '/uploads/registration-id-card',
+  });
+}
+
 export async function uploadFile(input: UploadFileInput): Promise<UploadedFileDto> {
-  const token = await getAccessToken();
+  const token = input.endpointPath ? null : await getAccessToken();
   const apiUrl = assertApiUrl();
-  const endpoint = `${apiUrl}/uploads`;
+  const endpoint = `${apiUrl}${input.endpointPath ?? '/uploads'}`;
   const headers: Record<string, string> = {
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     'ngrok-skip-browser-warning': 'true',

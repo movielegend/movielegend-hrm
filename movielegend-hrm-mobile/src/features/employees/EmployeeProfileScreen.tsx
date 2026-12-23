@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -9,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets, SafeAreaView } from 'react-native-safe-area-context';
+import ImageView from 'react-native-image-viewing';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../providers/AuthProvider';
@@ -19,6 +21,7 @@ import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { DeleteAccountModal } from '../../components/DeleteAccountModal';
 import { AvatarPicker } from './components/AvatarPicker';
 import { formatSeniority } from '../../utils/seniority';
+import { resolveFileUrl } from '../../utils/url';
 import { useTabBarScroll } from '../../components/navigation/tabBarVisibility';
 
 export function EmployeeProfileScreen() {
@@ -33,6 +36,8 @@ export function EmployeeProfileScreen() {
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [showPersonalInfoModal, setShowPersonalInfoModal] = useState(false);
+  const [idCardZoomIndex, setIdCardZoomIndex] = useState<number | null>(null);
+  const [reopenInfoAfterZoom, setReopenInfoAfterZoom] = useState(false);
 
   const isLeader =
     user?.roles?.includes('LEADER') ||
@@ -578,8 +583,62 @@ export function EmployeeProfileScreen() {
                       : 'Chưa cập nhật'
                   }
                 />
-                <InfoItem label="Thâm niên" value={seniorityText} isLast />
+                <InfoItem label="Thâm niên" value={seniorityText} />
+                <InfoItem
+                  label="Ảnh CCCD 2 mặt"
+                  value={
+                    user?.idCardFrontUrl && user?.idCardBackUrl
+                      ? 'Đã cập nhật đủ 2 mặt'
+                      : user?.idCardFrontUrl || user?.idCardBackUrl
+                        ? 'Mới cập nhật 1 mặt'
+                        : 'Chưa cập nhật'
+                  }
+                  isLast
+                />
               </View>
+
+              {(user?.idCardFrontUrl || user?.idCardBackUrl) ? (
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+                  {user?.idCardFrontUrl ? (
+                    <Pressable
+                      style={{ flex: 1 }}
+                      onPress={() => {
+                        setShowPersonalInfoModal(false);
+                        setReopenInfoAfterZoom(true);
+                        setIdCardZoomIndex(0);
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: '#64748B', marginBottom: 4 }}>
+                        Mặt trước
+                      </Text>
+                      <Image
+                        source={{ uri: resolveFileUrl(user.idCardFrontUrl) || undefined }}
+                        style={{ width: '100%', height: 96, borderRadius: 10, backgroundColor: '#E2E8F0' }}
+                        resizeMode="cover"
+                      />
+                    </Pressable>
+                  ) : null}
+                  {user?.idCardBackUrl ? (
+                    <Pressable
+                      style={{ flex: 1 }}
+                      onPress={() => {
+                        setShowPersonalInfoModal(false);
+                        setReopenInfoAfterZoom(true);
+                        setIdCardZoomIndex(user?.idCardFrontUrl ? 1 : 0);
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: '#64748B', marginBottom: 4 }}>
+                        Mặt sau
+                      </Text>
+                      <Image
+                        source={{ uri: resolveFileUrl(user.idCardBackUrl) || undefined }}
+                        style={{ width: '100%', height: 96, borderRadius: 10, backgroundColor: '#E2E8F0' }}
+                        resizeMode="cover"
+                      />
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
 
               <Pressable
                 style={styles.editContactBtn}
@@ -605,6 +664,8 @@ export function EmployeeProfileScreen() {
         initialFullName={user?.fullName || ''}
         initialPhone={user?.phone || ''}
         initialEmail={user?.email || ''}
+        initialIdCardFrontUrl={user?.idCardFrontUrl || ''}
+        initialIdCardBackUrl={user?.idCardBackUrl || ''}
       />
       <ChangePasswordModal
         visible={isChangingPassword}
@@ -613,6 +674,23 @@ export function EmployeeProfileScreen() {
       <DeleteAccountModal
         visible={isDeleting}
         onClose={() => setIsDeleting(false)}
+      />
+      <ImageView
+        images={[
+          ...(user?.idCardFrontUrl ? [{ uri: resolveFileUrl(user.idCardFrontUrl) || '' }] : []),
+          ...(user?.idCardBackUrl ? [{ uri: resolveFileUrl(user.idCardBackUrl) || '' }] : []),
+        ].filter((item) => Boolean(item.uri))}
+        imageIndex={idCardZoomIndex ?? 0}
+        visible={idCardZoomIndex !== null}
+        onRequestClose={() => {
+          setIdCardZoomIndex(null);
+          if (reopenInfoAfterZoom) {
+            setReopenInfoAfterZoom(false);
+            setShowPersonalInfoModal(true);
+          }
+        }}
+        swipeToCloseEnabled
+        doubleTapToZoomEnabled
       />
     </View>
   );

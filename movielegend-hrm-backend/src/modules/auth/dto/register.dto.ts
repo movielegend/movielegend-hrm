@@ -63,15 +63,13 @@ export class RegisterDto {
   @IsDateString()
   joinDate?: string;
 
-  @ApiPropertyOptional()
-  @IsOptional()
+  @ApiProperty()
   @IsUUID()
-  idCardFrontFileId?: string;
+  idCardFrontFileId!: string;
 
-  @ApiPropertyOptional()
-  @IsOptional()
+  @ApiProperty()
   @IsUUID()
-  idCardBackFileId?: string;
+  idCardBackFileId!: string;
 
   @ApiPropertyOptional({ enum: Gender })
   @IsOptional()
