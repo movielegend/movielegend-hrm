@@ -1073,6 +1073,8 @@ export function ContractDetailScreen({ contractId }: { contractId: string }) {
   const [detailMenuVisible, setDetailMenuVisible] = useState(false);
 
   const isAccountantOnly = useMemo(() => {
+    const perms = Array.isArray((user as any)?.permissions) ? (user as any).permissions : [];
+    if (perms.includes('contract.read_all')) return false;
     const rawRoles = user?.roles || [];
     const roleList = Array.isArray(rawRoles) ? rawRoles : [rawRoles];
     const roles = roleList.map((r: any) => (typeof r === 'string' ? r : r?.code || r?.name || r?.role?.code || '').toUpperCase());
@@ -1084,6 +1086,17 @@ export function ContractDetailScreen({ contractId }: { contractId: string }) {
       Boolean((user as any)?.position?.name?.toLowerCase().includes('kế toán')) ||
       Boolean((user as any)?.department?.name?.toLowerCase().includes('kế toán'));
     return isAcct && !isAdmin && !isHr;
+  }, [user]);
+
+  const canAccessTemplates = useMemo(() => {
+    const perms = Array.isArray((user as any)?.permissions) ? (user as any).permissions : [];
+    if (perms.includes('contract_template.read') || perms.includes('contract_template.create') || perms.includes('contract_template.update')) {
+      return true;
+    }
+    const rawRoles = user?.roles || [];
+    const roleList = Array.isArray(rawRoles) ? rawRoles : [rawRoles];
+    const roles = roleList.map((r: any) => (typeof r === 'string' ? r : r?.code || r?.name || r?.role?.code || '').toUpperCase());
+    return roles.includes('ADMIN') || roles.includes('SUPER_ADMIN') || roles.includes('HR') || roles.includes('HUMAN_RESOURCE');
   }, [user]);
 
   if (contract.isLoading) {
@@ -3753,6 +3766,8 @@ export function HRContractListScreen() {
   const { showAlert, showConfirm } = useAppAlert();
 
   const isAccountantOnly = useMemo(() => {
+    const perms = Array.isArray((user as any)?.permissions) ? (user as any).permissions : [];
+    if (perms.includes('contract.read_all')) return false;
     const rawRoles = user?.roles || [];
     const roleList = Array.isArray(rawRoles) ? rawRoles : [rawRoles];
     const roles = roleList.map((r: any) => (typeof r === 'string' ? r : r?.code || r?.name || r?.role?.code || '').toUpperCase());
@@ -3764,6 +3779,17 @@ export function HRContractListScreen() {
       Boolean((user as any)?.position?.name?.toLowerCase().includes('kế toán')) ||
       Boolean((user as any)?.department?.name?.toLowerCase().includes('kế toán'));
     return isAcct && !isAdmin && !isHr;
+  }, [user]);
+
+  const canAccessTemplates = useMemo(() => {
+    const perms = Array.isArray((user as any)?.permissions) ? (user as any).permissions : [];
+    if (perms.includes('contract_template.read') || perms.includes('contract_template.create') || perms.includes('contract_template.update')) {
+      return true;
+    }
+    const rawRoles = user?.roles || [];
+    const roleList = Array.isArray(rawRoles) ? rawRoles : [rawRoles];
+    const roles = roleList.map((r: any) => (typeof r === 'string' ? r : r?.code || r?.name || r?.role?.code || '').toUpperCase());
+    return roles.includes('ADMIN') || roles.includes('SUPER_ADMIN') || roles.includes('HR') || roles.includes('HUMAN_RESOURCE');
   }, [user]);
 
   const myContractItems = Array.isArray(myContracts.data)
@@ -3825,7 +3851,7 @@ export function HRContractListScreen() {
                 {isAccountantOnly ? "Hồ sơ và cá nhân" : "Quản lý và cá nhân"}
               </Text>
             </View>
-            {!isAccountantOnly && (
+            {canAccessTemplates && (
               <Pressable
                 style={leaderContractStyles.templateBtn}
                 onPress={() =>
