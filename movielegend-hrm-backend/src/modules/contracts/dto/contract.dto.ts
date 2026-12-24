@@ -41,6 +41,11 @@ export class UpdateContractTemplateDto {
   @IsString()
   name?: string;
 
+  @ApiPropertyOptional({ enum: ContractType })
+  @IsOptional()
+  @IsEnum(ContractType)
+  contractType?: ContractType;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

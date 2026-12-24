@@ -82,11 +82,19 @@ export class ContractsService {
 
   async updateTemplate(id: string, dto: UpdateContractTemplateDto, actor: AuthenticatedUser) {
     const current = await this.findTemplate(id);
+    const prevMappingConfig = current.versions[0]?.mappingConfig;
     return this.prisma.$transaction(async (tx) => {
       const nextVersion = current.version + 1;
       const template = await tx.contractTemplate.update({
         where: { id },
-        data: { name: dto.name, description: dto.description, templateFileUrl: dto.templateFileUrl ?? current.templateFileUrl, storageKey: dto.storageKey, version: nextVersion },
+        data: {
+          name: dto.name,
+          contractType: dto.contractType ?? current.contractType,
+          description: dto.description,
+          templateFileUrl: dto.templateFileUrl ?? current.templateFileUrl,
+          storageKey: dto.storageKey,
+          version: nextVersion,
+        },
       });
       if (dto.templateFileUrl) {
         await tx.contractTemplateVersion.create({
@@ -96,6 +104,9 @@ export class ContractsService {
             templateFileUrl: dto.templateFileUrl,
             storageKey: dto.storageKey,
             contentHash: this.integrity.sha256(dto.templateFileUrl),
+            ...(prevMappingConfig !== null && prevMappingConfig !== undefined
+              ? { mappingConfig: prevMappingConfig as Prisma.InputJsonValue }
+              : {}),
             createdById: actor.userId,
           },
         });
