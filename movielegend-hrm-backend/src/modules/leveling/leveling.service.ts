@@ -1440,14 +1440,24 @@ export class LevelingService implements OnModuleInit {
       });
     }
 
-    // Notify Leader and Admins
-    this.prisma.userRole.findMany({
-      where: {
-        role: { code: { in: ['LEADER', 'ADMIN'] } },
-      },
-      select: { userId: true },
-    }).then((roleHolders) => {
-      const targetUserIds = [...new Set(roleHolders.map((r) => r.userId))];
+    // Notify Leader of department and scoped Admins
+    Promise.all([
+      departmentId
+        ? this.prisma.department.findUnique({ where: { id: departmentId }, select: { leaderUserId: true } })
+        : Promise.resolve(null),
+      departmentId
+        ? this.prisma.userRole.findMany({
+            where: { role: { code: 'LEADER' }, scopeType: 'DEPARTMENT', scopeId: departmentId, user: { accountStatus: 'ACTIVE', isActive: true, deletedAt: null } },
+            select: { userId: true },
+          })
+        : Promise.resolve([]),
+      this.notifications.findScopedAdminUserIds(this.prisma, { departmentId, roleCodes: ['ADMIN', 'SUPER_ADMIN'] }),
+    ]).then(([dept, deptLeaders, adminIds]) => {
+      const targetUserIds = [...new Set([
+        ...(dept?.leaderUserId ? [dept.leaderUserId] : []),
+        ...deptLeaders.map((r) => r.userId),
+        ...adminIds,
+      ])];
       void this.sendLevelNotification(
         targetUserIds,
         'Nhân sự nộp báo cáo dự án',
@@ -1578,14 +1588,11 @@ export class LevelingService implements OnModuleInit {
       leaderReportNote,
     });
 
-    // Notify Admins
-    this.prisma.userRole.findMany({
-      where: {
-        role: { code: { in: ['ADMIN', 'SUPER_ADMIN'] } },
-      },
-      select: { userId: true },
-    }).then((roleHolders) => {
-      const targetUserIds = [...new Set(roleHolders.map((r) => r.userId))];
+    // Notify scoped Admins
+    this.notifications.findScopedAdminUserIds(this.prisma, {
+      departmentId,
+      roleCodes: ['ADMIN', 'SUPER_ADMIN'],
+    }).then((targetUserIds) => {
       void this.sendLevelNotification(
         targetUserIds,
         'Nghiệm thu dự án cấp bậc',

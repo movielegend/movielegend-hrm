@@ -34,6 +34,12 @@ export class PermissionsGuard implements CanActivate {
       permissions.add('user.read');
       permissions.add('employee.read');
     }
+    const isPayrollOrLeadAccountant = user?.roles?.some((r: string) =>
+      ['ACCOUNTANT_PAYROLL', 'ACCOUNTANT_LEAD', 'CHIEF_ACCOUNTANT', 'LEAD_ACCOUNTANT'].includes(r.toUpperCase()),
+    );
+    if (isPayrollOrLeadAccountant) {
+      permissions.add('employee.request.read_financial');
+    }
     const allowed =
       (required?.every((permission) => permissions.has(permission)) ?? true) &&
       (!anyRequired?.length || anyRequired.some((permission) => permissions.has(permission)));

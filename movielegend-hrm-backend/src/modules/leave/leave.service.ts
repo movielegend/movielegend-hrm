@@ -318,14 +318,17 @@ export class LeaveService {
       return leaderUserIds;
     }
 
-    const fallbackUsers = await this.prisma.userRole.findMany({
-      where: {
-        role: { code: { in: ['HR', 'ADMIN'] } },
-        user: { accountStatus: 'ACTIVE' },
-      },
-      select: { userId: true },
-    });
-    const fallbackIds = new Set(fallbackUsers.map((u) => u.userId));
+    const [hrUsers, scopedAdminIds] = await Promise.all([
+      this.prisma.userRole.findMany({
+        where: {
+          role: { code: 'HR' },
+          user: { accountStatus: 'ACTIVE' },
+        },
+        select: { userId: true },
+      }),
+      this.notifications.findScopedAdminUserIds(this.prisma, { departmentId }),
+    ]);
+    const fallbackIds = new Set([...hrUsers.map((u) => u.userId), ...scopedAdminIds]);
     if (excludeUserId) {
       fallbackIds.delete(excludeUserId);
     }

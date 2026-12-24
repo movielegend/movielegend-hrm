@@ -199,7 +199,9 @@ export function FinancialRequestsScreen() {
     if (status === 'PENDING') {
       switch (stage) {
         case 'PENDING_LEADER':
-          return { text: 'Chờ Leader duyệt', color: '#B45309', bg: '#FEF3C7' };
+          return meta.adminOnlyFirst
+            ? { text: 'Chờ Admin Miền Nam', color: '#6D28D9', bg: '#EDE9FE' }
+            : { text: 'Chờ Leader duyệt', color: '#B45309', bg: '#FEF3C7' };
         case 'PENDING_HR':
         case 'PENDING_HR_PURCHASE':
           return { text: 'Chờ HR mua hàng', color: '#1D4ED8', bg: '#DBEAFE' };

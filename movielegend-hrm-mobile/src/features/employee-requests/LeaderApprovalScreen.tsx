@@ -722,11 +722,16 @@ export function LeaderApprovalScreen() {
     const otPercent = Number(meta.proposedPercent || meta.percent || meta.rate || 100);
     const isOt150Plus = isOvertime && otPercent >= 150;
 
+    const deptNameLower = String(reqDept?.name || currentUser?.department?.name || '').toLowerCase();
+    const isCskhLeader =
+      isDeptLeader &&
+      (deptNameLower.includes('cskh') || deptNameLower.includes('chăm sóc khách hàng'));
+
     if (isOt150Plus) {
-      if (isAdmin || isHr) {
+      if (isAdmin || isHr || isCskhLeader) {
         canActOnCurrentStage = true;
       } else {
-        waitingStageDescription = 'Đơn làm thêm giờ (OT) từ 150% trở lên thuộc thẩm quyền phê duyệt của Nhân sự (HR) hoặc Ban Giám Đốc/Admin miền.';
+        waitingStageDescription = 'Đơn làm thêm giờ (OT) từ 150% trở lên thuộc thẩm quyền phê duyệt của Nhân sự (HR), Leader CSKH hoặc Ban Giám Đốc/Admin miền.';
       }
     } else {
       if (isAdmin || isHr || isDeptLeader) {
@@ -740,7 +745,13 @@ export function LeaderApprovalScreen() {
     const isPurchase = request.type === 'PURCHASE';
 
     if (stage === 'PENDING_LEADER' || stage === 'PENDING') {
-      if (isDeptLeader || isAdmin) {
+      if (meta.adminOnlyFirst) {
+        if (isAdmin) {
+          canActOnCurrentStage = true;
+        } else {
+          waitingStageDescription = 'Đơn tạm ứng lương thuộc thẩm quyền phê duyệt của Admin Miền Nam trước khi chuyển Kế toán.';
+        }
+      } else if (isDeptLeader || isAdmin) {
         canActOnCurrentStage = true;
       } else {
         waitingStageDescription = `Đang chờ Trưởng bộ phận (${userDept}) duyệt sơ bộ.`;
@@ -960,9 +971,9 @@ export function LeaderApprovalScreen() {
       };
     }
     return {
-      label: 'Chờ Leader duyệt',
-      bg: '#FEF3C7',
-      color: '#B45309',
+      label: meta.adminOnlyFirst ? 'Chờ Admin Miền Nam duyệt' : 'Chờ Leader duyệt',
+      bg: meta.adminOnlyFirst ? '#EDE9FE' : '#FEF3C7',
+      color: meta.adminOnlyFirst ? '#6D28D9' : '#B45309',
       icon: 'clock-outline' as const,
     };
   };

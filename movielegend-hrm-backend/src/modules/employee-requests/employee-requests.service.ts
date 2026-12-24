@@ -296,14 +296,30 @@ export class EmployeeRequestsService {
     const isAdvance = dto.type === EmployeeRequestType.ADVANCE;
 
     let leaderId: string | undefined;
+    let isCskhDept = false;
+    let isSouthRegion = false;
+    let isHrDept = false;
     if (departmentId && !isAccountDeletion) {
       const dept = await this.prisma.department.findUnique({
         where: { id: departmentId },
-        select: { leaderUserId: true },
+        select: {
+          leaderUserId: true,
+          name: true,
+          code: true,
+          description: true,
+          branch: { select: { region: { select: { code: true, name: true } } } },
+        },
       });
       if (dept?.leaderUserId) {
         leaderId = dept.leaderUserId;
       }
+      isCskhDept = this.isCskhDepartmentName(dept?.name, dept?.description);
+      const regionCode = (dept?.branch?.region?.code || '').toUpperCase();
+      const regionName = (dept?.branch?.region?.name || '').toLowerCase();
+      isSouthRegion = regionCode === 'MIEN_NAM' || regionName.includes('miền nam');
+      const dName = (dept?.name || '').toLowerCase();
+      const dCode = (dept?.code || '').toUpperCase();
+      isHrDept = dName.includes('nhân sự') || dName.includes('hành chính') || dCode.includes('HCNS') || dCode === 'HR';
     }
 
     const isCreatorLeader = (leaderId && leaderId === actor.userId) || actor.roles.includes('LEADER');
@@ -506,7 +522,8 @@ export class EmployeeRequestsService {
             );
           }
           const lateMinutes = timeNorm - shiftStartMins;
-          if (dto.type === EmployeeRequestType.LATE_ARRIVAL && lateMinutes > 30) {
+          // Chỉ giữ giới hạn tối đa 60 phút đối với phòng Live; các phòng ban khác không giới hạn số phút đi muộn (miễn trong khung giờ ca)
+          if (dto.type === EmployeeRequestType.LATE_ARRIVAL && lateMinutes > 60) {
             const liveMembership = await this.prisma.departmentMember.findFirst({
               where: {
                 userId: actor.userId,
@@ -520,12 +537,10 @@ export class EmployeeRequestsService {
               },
               select: { id: true },
             });
-            const maxLateMinutes = liveMembership ? 60 : 30;
-            if (lateMinutes > maxLateMinutes) {
-              const limitLabel = liveMembership ? '60 phút (1 giờ)' : '30 phút';
+            if (liveMembership) {
               throw badRequest(
                 'MAX_LATE_MINUTES_EXCEEDED',
-                `Thời gian xin đi muộn tối đa là ${limitLabel} so với giờ bắt đầu ca (${shift.startTime}). Hiện tại bạn đang đăng ký muộn ${lateMinutes} phút.`,
+                `Thời gian xin đi muộn tối đa là 60 phút (1 giờ) so với giờ bắt đầu ca (${shift.startTime}). Hiện tại bạn đang đăng ký muộn ${lateMinutes} phút.`,
               );
             }
           }
@@ -604,14 +619,25 @@ export class EmployeeRequestsService {
 
     const isPurchase = requestType === EmployeeRequestType.PURCHASE;
     let initialStage = 'PENDING';
+    let isSouthAdminFirstAdvance = false;
     if (isFinancial) {
       if (isWorkAdvance) {
         // Giấy đề nghị tạm ứng chi phí (Mẫu 01): Leader phòng ban đề xuất -> Leader HR duyệt -> Leader Kế toán duyệt & giải ngân
         initialStage = 'PENDING_HR';
       } else if (isAdvance) {
-        // Tạm ứng lương: Nhân viên -> Leader duyệt -> Kế toán trưởng duyệt & đi lương
-        // Nếu chính Leader đề xuất -> Chuyển thẳng Kế toán trưởng
-        initialStage = isCreatorLeader ? 'PENDING_ACCOUNTANT' : 'PENDING_LEADER';
+        if (isSouthRegion) {
+          if (isHrDept) {
+            // Phòng Hành chính Nhân sự ở Miền Nam: chuyển thẳng Kế toán trưởng duyệt và giải ngân luôn
+            initialStage = 'PENDING_ACCOUNTANT';
+          } else {
+            // Các phòng ban Miền Nam (trừ HCNS): bất kỳ Nhân viên hay Leader tạo đều do Admin Miền Nam duyệt trước rồi mới chuyển Kế toán
+            initialStage = 'PENDING_LEADER';
+            isSouthAdminFirstAdvance = true;
+          }
+        } else {
+          // Miền Bắc: giữ nguyên Nhân viên -> Leader duyệt -> Kế toán; Leader tạo -> thẳng Kế toán
+          initialStage = isCreatorLeader ? 'PENDING_ACCOUNTANT' : 'PENDING_LEADER';
+        }
       } else if (isPurchase || requestType === EmployeeRequestType.EXPENSE) {
         // Đơn Giải ngân (Mua sắm & Thanh toán):
         // Nếu chính Leader đề xuất -> Chuyển thẳng HR tiếp nhận & đối chứng (PENDING_HR)
@@ -628,7 +654,13 @@ export class EmployeeRequestsService {
       ...(typeof dto.hasVat === 'boolean' ? { hasVat: dto.hasVat } : {}),
       ...(isCompensatoryWork ? { requestType: 'COMPENSATORY_WORK' } : {}),
       ...(isWorkAdvance ? { requestType: 'WORK_ADVANCE' } : {}),
-      ...(isFinancial ? { stage: initialStage, approvalSteps: [] } : {}),
+      ...(isFinancial
+        ? {
+            stage: initialStage,
+            approvalSteps: [],
+            ...(isSouthAdminFirstAdvance ? { adminOnlyFirst: true } : {}),
+          }
+        : {}),
     };
 
     const request = await this.prisma.employeeRequest.create({
@@ -652,7 +684,11 @@ export class EmployeeRequestsService {
     if (isAccountDeletion) {
       targetUserIds = await this.findRelevantAdminUserIds(departmentId, this.prisma);
     } else if (initialStage === 'PENDING_LEADER') {
-      if (leaderId && leaderId !== actor.userId) {
+      if (isSouthAdminFirstAdvance) {
+        targetUserIds = (await this.findRelevantAdminUserIds(departmentId, this.prisma)).filter(
+          (id) => id !== actor.userId,
+        );
+      } else if (leaderId && leaderId !== actor.userId) {
         targetUserIds = [leaderId];
       } else {
         // Fallback khi phòng ban chưa có Leader:
@@ -673,7 +709,7 @@ export class EmployeeRequestsService {
     } else if (initialStage === 'PENDING_ADMIN') {
       targetUserIds = await this.findRelevantAdminUserIds(departmentId, this.prisma);
     } else if (initialStage === 'PENDING_ACCOUNTANT') {
-      targetUserIds = await this.findAccountantUserIds(this.prisma);
+      targetUserIds = (await this.findAccountantUserIds(this.prisma)).filter((id) => id !== actor.userId);
     } else if (initialStage === 'PENDING_HR') {
       targetUserIds = await this.findHrUserIds(this.prisma);
     } else if (initialStage === 'PENDING') {
@@ -682,12 +718,13 @@ export class EmployeeRequestsService {
         Number((dto.attachmentMetadata as any)?.proposedPercent || (dto.attachmentMetadata as any)?.percent || (dto.attachmentMetadata as any)?.rate || 100) >= 150;
 
       if (isOt150Plus) {
-        // Đơn OT >= 150%: thuộc thẩm quyền HR, Admin miền phụ trách và Ban Giám Đốc
+        // Đơn OT >= 150%: thuộc thẩm quyền HR, Admin miền phụ trách, Ban Giám Đốc và Leader CSKH (nếu thuộc phòng CSKH)
         const [hrIds, adminIds] = await Promise.all([
           this.findHrUserIds(this.prisma),
           this.findRelevantAdminUserIds(departmentId, this.prisma),
         ]);
-        targetUserIds = Array.from(new Set([...hrIds, ...adminIds])).filter((id) => id !== actor.userId);
+        const cskhLeaderIds = isCskhDept && leaderId ? [leaderId] : [];
+        targetUserIds = Array.from(new Set([...hrIds, ...adminIds, ...cskhLeaderIds])).filter((id) => id !== actor.userId);
       } else if (leaderId && leaderId !== actor.userId) {
         targetUserIds = [leaderId];
       } else {
@@ -797,47 +834,63 @@ export class EmployeeRequestsService {
         where = { OR: orConditions };
       }
     } else if (isAccountant) {
-      // Accountant: can see ALL financial requests across all departments,
-      // PLUS any requests within their own led or primary department(s)
-      const ledDeptIds = await this.scope.getLedDepartmentIds(actor);
-      const ownDeptIds = [...ledDeptIds];
-      try {
-        const primaryDeptId = await this.scope.getPrimaryDepartmentId(actor.userId);
-        if (primaryDeptId && !ownDeptIds.includes(primaryDeptId)) {
-          ownDeptIds.push(primaryDeptId);
-        }
-      } catch {}
+      // Accountant:
+      // - Kế toán trưởng / người có quyền duyệt (employee.request.approve): xem toàn bộ đơn tài chính + phòng ban mình.
+      // - Kế toán lương (ACCOUNTANT_PAYROLL) không có quyền duyệt: chỉ xem đơn Tạm ứng lương (ADVANCE).
+      const hasApprovePermission = actor.permissions?.includes('employee.request.approve') ?? false;
+      const isAccLead = await this.isAccountantLeadActor(actor);
+      const isPayrollAcc = await this.isPayrollAccountantActor(actor);
 
-      const financialTypes: EmployeeRequestType[] = [
-        EmployeeRequestType.ADVANCE,
-        EmployeeRequestType.EXPENSE,
-        EmployeeRequestType.PURCHASE,
-      ];
+      if (!hasApprovePermission && !isAccLead && !isPayrollAcc) {
+        throw forbidden('FORBIDDEN', 'Bạn không có quyền xem danh sách yêu cầu');
+      }
 
-      const financialWhere: Prisma.EmployeeRequestWhereInput = {
-        OR: [
-          { type: { in: financialTypes } },
-          {
-            type: EmployeeRequestType.OTHER,
-            attachmentMetadata: { path: ['requestType'], equals: 'WORK_ADVANCE' },
-          },
-        ],
-      };
-
-      if (departmentId) {
-        if (ownDeptIds.includes(departmentId)) {
-          where = { departmentId };
-        } else {
-          where = {
-            AND: [{ departmentId }, financialWhere],
-          };
-        }
+      if (!hasApprovePermission && !isAccLead && isPayrollAcc) {
+        where = {
+          ...(departmentId ? { departmentId } : {}),
+          type: EmployeeRequestType.ADVANCE,
+        };
       } else {
-        const orConditions: Prisma.EmployeeRequestWhereInput[] = [financialWhere];
-        if (ownDeptIds.length > 0) {
-          orConditions.push({ departmentId: { in: ownDeptIds } });
+        const ledDeptIds = await this.scope.getLedDepartmentIds(actor);
+        const ownDeptIds = [...ledDeptIds];
+        try {
+          const primaryDeptId = await this.scope.getPrimaryDepartmentId(actor.userId);
+          if (primaryDeptId && !ownDeptIds.includes(primaryDeptId)) {
+            ownDeptIds.push(primaryDeptId);
+          }
+        } catch {}
+
+        const financialTypes: EmployeeRequestType[] = [
+          EmployeeRequestType.ADVANCE,
+          EmployeeRequestType.EXPENSE,
+          EmployeeRequestType.PURCHASE,
+        ];
+
+        const financialWhere: Prisma.EmployeeRequestWhereInput = {
+          OR: [
+            { type: { in: financialTypes } },
+            {
+              type: EmployeeRequestType.OTHER,
+              attachmentMetadata: { path: ['requestType'], equals: 'WORK_ADVANCE' },
+            },
+          ],
+        };
+
+        if (departmentId) {
+          if (ownDeptIds.includes(departmentId)) {
+            where = { departmentId };
+          } else {
+            where = {
+              AND: [{ departmentId }, financialWhere],
+            };
+          }
+        } else {
+          const orConditions: Prisma.EmployeeRequestWhereInput[] = [financialWhere];
+          if (ownDeptIds.length > 0) {
+            orConditions.push({ departmentId: { in: ownDeptIds } });
+          }
+          where = { OR: orConditions };
         }
-        where = { OR: orConditions };
       }
     } else {
       const visibleDepartmentIds = await this.scope.getVisibleDepartmentIds(actor);
@@ -989,6 +1042,8 @@ export class EmployeeRequestsService {
     let canView = false;
     if (isOwner || isGlobalAdmin || isHr) {
       canView = true;
+    } else if (request.type === EmployeeRequestType.ADVANCE && isAccountant) {
+      canView = (await this.isAccountantLeadActor(actor)) || (await this.isPayrollAccountantActor(actor));
     } else if (isFinancial && isAccountant) {
       canView = true;
     } else {
@@ -1119,20 +1174,16 @@ export class EmployeeRequestsService {
     // --- STANDARD / NON-FINANCIAL REQUEST APPROVAL ---
     if (!isFinancial) {
       if (request.type === EmployeeRequestType.OVERTIME || (request.type as string) === 'OVERTIME') {
-        const otPercent = Number(currentMeta.proposedPercent || currentMeta.percent || currentMeta.rate || 100);
-        if (otPercent <= 100) {
-          if (!canDeptAccess && !isHr && !isGlobalAdmin) {
-            throw forbidden('FORBIDDEN_DEPARTMENT_SCOPE', 'Bạn không có quyền duyệt yêu cầu làm thêm giờ của phòng ban này.');
-          }
-        } else {
-          const canRegionAdminApprove = isRegionAdmin && canDeptAccess;
-          if (!isHr && !isGlobalAdmin && !canRegionAdminApprove) {
-            if (isRegionAdmin && !canDeptAccess) {
-              throw forbidden('FORBIDDEN_DEPARTMENT_SCOPE', 'Admin miền chỉ có quyền phê duyệt đơn làm thêm giờ thuộc miền mình quản lý.');
-            }
-            throw forbidden('HR_ADMIN_ONLY_APPROVAL', 'Đơn làm thêm giờ (OT) mức từ 150% trở lên thuộc thẩm quyền phê duyệt của Nhân sự (HR), Ban Giám Đốc hoặc Admin miền phụ trách.');
-          }
-        }
+        await this.assertCanDecideOvertimeRequest(
+          actor,
+          request,
+          targetDeptId,
+          canDeptAccess,
+          isHr,
+          isGlobalAdmin,
+          isRegionAdmin,
+          'phê duyệt',
+        );
       } else if (!isAccountDeletion) {
         if (!isGlobalAdmin && !isHr && !canDeptAccess) {
           throw forbidden('FORBIDDEN_DEPARTMENT_SCOPE', 'Bạn không có quyền duyệt yêu cầu của phòng ban này');
@@ -1499,11 +1550,21 @@ export class EmployeeRequestsService {
       const hasVat = Boolean(currentMeta.hasVat);
       const NON_VAT_ADMIN_THRESHOLD = 2000000; // 2.000.000 VNĐ
 
-      // 1. Leader Approval stage
+      // 1. Leader Approval stage (hoặc Admin Miền Nam duyệt bước 1 cho đơn Tạm ứng Miền Nam)
       if (currentStage === 'PENDING_LEADER') {
-        const isLeader = request.department?.leaderUserId === actor.userId;
-        if (!isLeader && !isGlobalAdmin && !canDeptAccess) {
-          throw forbidden('FORBIDDEN', 'Chỉ Trưởng bộ phận hoặc Quản trị viên quản lý phòng ban mới có quyền duyệt bước này.');
+        if (currentMeta.adminOnlyFirst) {
+          const canRegionAdminApprove = isRegionAdmin && canDeptAccess;
+          if (!isGlobalAdmin && !canRegionAdminApprove) {
+            throw forbidden(
+              'ADMIN_ONLY_APPROVAL',
+              'Đơn tạm ứng lương của phòng ban khu vực Miền Nam thuộc thẩm quyền phê duyệt của Admin Miền Nam hoặc Ban Giám Đốc.',
+            );
+          }
+        } else {
+          const isLeader = request.department?.leaderUserId === actor.userId;
+          if (!isLeader && !isGlobalAdmin && !canDeptAccess) {
+            throw forbidden('FORBIDDEN', 'Chỉ Trưởng bộ phận hoặc Quản trị viên quản lý phòng ban mới có quyền duyệt bước này.');
+          }
         }
 
         const isExpense = request.type === EmployeeRequestType.EXPENSE;
@@ -1512,7 +1573,9 @@ export class EmployeeRequestsService {
           ? 'Leader đã duyệt nhu cầu mua sắm, chuyển HR tìm báo giá & xác nhận'
           : isExpense
             ? 'Leader đã duyệt đơn thanh toán, chuyển HR đối chứng hồ sơ'
-            : 'Leader đã duyệt - Chuyển Kế toán xem xét xử lý';
+            : currentMeta.adminOnlyFirst
+              ? 'Admin Miền đã duyệt tạm ứng - Chuyển Kế toán giải ngân'
+              : 'Leader đã duyệt - Chuyển Kế toán xem xét xử lý';
 
         const newStep = {
           stage: 'PENDING_LEADER',
@@ -1565,10 +1628,11 @@ export class EmployeeRequestsService {
           // Thông báo đến toàn bộ Kế toán
           const accountantUserIds = await this.findAccountantUserIds(tx);
           if (accountantUserIds.length > 0) {
+            const approverRoleLabel = currentMeta.adminOnlyFirst ? 'Admin Miền' : 'Leader';
             const notif = await this.notifications.createForUsers(tx, accountantUserIds, {
               type: NotificationType.SYSTEM,
               title: 'Đơn tạm ứng chuyển Kế toán',
-              body: `Leader đã duyệt đơn "${request.title}". Chuyển Kế toán xem xét xử lý.`,
+              body: `${approverRoleLabel} đã duyệt đơn "${request.title}". Chuyển Kế toán xem xét giải ngân.`,
               metadata: { requestId: id },
             });
             this.notifications.emitCreated(notif);
@@ -2102,23 +2166,16 @@ export class EmployeeRequestsService {
 
     if (!isFinancial) {
       if (request.type === EmployeeRequestType.OVERTIME || (request.type as string) === 'OVERTIME') {
-        const meta = (typeof request.attachmentMetadata === 'object' && request.attachmentMetadata !== null)
-          ? (request.attachmentMetadata as Record<string, any>)
-          : {};
-        const otPercent = Number(meta.proposedPercent || meta.percent || meta.rate || 100);
-        if (otPercent <= 100) {
-          if (!canDeptAccess && !isHr && !isGlobalAdmin) {
-            throw forbidden('FORBIDDEN_DEPARTMENT_SCOPE', 'Bạn không có quyền từ chối yêu cầu làm thêm giờ của phòng ban này.');
-          }
-        } else {
-          const canRegionAdminReject = isRegionAdmin && canDeptAccess;
-          if (!isHr && !isGlobalAdmin && !canRegionAdminReject) {
-            if (isRegionAdmin && !canDeptAccess) {
-              throw forbidden('FORBIDDEN_DEPARTMENT_SCOPE', 'Admin miền chỉ có quyền xử lý đơn làm thêm giờ thuộc miền mình quản lý.');
-            }
-            throw forbidden('HR_ADMIN_ONLY_APPROVAL', 'Đơn làm thêm giờ (OT) mức từ 150% trở lên thuộc thẩm quyền xử lý của Nhân sự (HR), Ban Giám Đốc hoặc Admin miền phụ trách.');
-          }
-        }
+        await this.assertCanDecideOvertimeRequest(
+          actor,
+          request,
+          targetDeptId,
+          canDeptAccess,
+          isHr,
+          isGlobalAdmin,
+          isRegionAdmin,
+          'từ chối',
+        );
       } else if (!isAccountDeletion) {
         if (!isGlobalAdmin && !isHr && !canDeptAccess) {
           throw forbidden('FORBIDDEN_DEPARTMENT_SCOPE', 'Bạn không có quyền từ chối yêu cầu của phòng ban này');
@@ -2131,9 +2188,19 @@ export class EmployeeRequestsService {
       const currentStage = currentMeta.stage || 'PENDING';
 
       if (currentStage === 'PENDING_LEADER' || currentStage === 'PENDING') {
-        const isLeader = request.department?.leaderUserId === actor.userId || canDeptAccess;
-        if (!isLeader && !isGlobalAdmin) {
-          throw forbidden('FORBIDDEN', 'Chỉ Trưởng bộ phận hoặc Quản trị viên quản lý mới có quyền từ chối bước này.');
+        if (currentMeta.adminOnlyFirst) {
+          const canRegionAdminReject = isRegionAdmin && canDeptAccess;
+          if (!isGlobalAdmin && !canRegionAdminReject) {
+            throw forbidden(
+              'ADMIN_ONLY_APPROVAL',
+              'Đơn tạm ứng lương của phòng ban khu vực Miền Nam thuộc thẩm quyền xử lý của Admin Miền Nam hoặc Ban Giám Đốc.',
+            );
+          }
+        } else {
+          const isLeader = request.department?.leaderUserId === actor.userId || canDeptAccess;
+          if (!isLeader && !isGlobalAdmin) {
+            throw forbidden('FORBIDDEN', 'Chỉ Trưởng bộ phận hoặc Quản trị viên quản lý mới có quyền từ chối bước này.');
+          }
         }
       } else if (currentStage === 'PENDING_HR') {
         if (!isHr && !isGlobalAdmin && !canDeptAccess) {
@@ -2997,6 +3064,92 @@ export class EmployeeRequestsService {
 
   private async isAccountantLeadActor(actor: AuthenticatedUser): Promise<boolean> {
     return this.isAccountingLeaderOnly(actor);
+  }
+
+  private async isPayrollAccountantActor(actor: AuthenticatedUser): Promise<boolean> {
+    if (this.scope.isRegionAdmin(actor)) return false;
+
+    const normalizedRoles = (actor.roles || []).map((r) => r.toUpperCase());
+    if (normalizedRoles.includes('ACCOUNTANT_PAYROLL')) {
+      return true;
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: actor.userId },
+      select: {
+        profile: {
+          select: {
+            position: {
+              select: { name: true, code: true },
+            },
+          },
+        },
+      },
+    });
+    if (!user) return false;
+
+    const posName = user.profile?.position?.name?.toLowerCase() || '';
+    const posCode = user.profile?.position?.code?.toUpperCase() || '';
+    return posName.includes('kế toán lương') || posCode === 'POS_ACCOUNTANT_PAYROLL';
+  }
+
+  private isCskhDepartmentName(name?: string | null, description?: string | null): boolean {
+    const combined = `${name || ''} ${description || ''}`.toLowerCase();
+    return combined.includes('cskh') || combined.includes('chăm sóc khách hàng');
+  }
+
+  private async assertCanDecideOvertimeRequest(
+    actor: AuthenticatedUser,
+    request: {
+      departmentId: string | null;
+      department?: { id?: string; name?: string | null; description?: string | null; leaderUserId?: string | null } | null;
+      attachmentMetadata?: unknown;
+    },
+    targetDeptId: string | null,
+    canDeptAccess: boolean,
+    isHr: boolean,
+    isGlobalAdmin: boolean,
+    isRegionAdmin: boolean,
+    actionVerb: 'phê duyệt' | 'từ chối',
+  ): Promise<void> {
+    const meta =
+      typeof request.attachmentMetadata === 'object' && request.attachmentMetadata !== null
+        ? (request.attachmentMetadata as Record<string, any>)
+        : {};
+    const otPercent = Number(meta.proposedPercent || meta.percent || meta.rate || 100);
+
+    if (otPercent <= 100) {
+      if (!canDeptAccess && !isHr && !isGlobalAdmin) {
+        throw forbidden('FORBIDDEN_DEPARTMENT_SCOPE', `Bạn không có quyền ${actionVerb} yêu cầu làm thêm giờ của phòng ban này.`);
+      }
+      return;
+    }
+
+    const canRegionAdminDecide = isRegionAdmin && canDeptAccess;
+    let isCskhLeader = false;
+    if (targetDeptId && canDeptAccess) {
+      const dept =
+        request.department && (!request.departmentId || request.departmentId === targetDeptId)
+          ? request.department
+          : await this.prisma.department.findUnique({
+              where: { id: targetDeptId },
+              select: { name: true, description: true, leaderUserId: true },
+            });
+      if (this.isCskhDepartmentName(dept?.name, dept?.description)) {
+        const ledDeptIds = await this.scope.getLedDepartmentIds(actor);
+        isCskhLeader = dept?.leaderUserId === actor.userId || ledDeptIds.includes(targetDeptId);
+      }
+    }
+
+    if (!isHr && !isGlobalAdmin && !canRegionAdminDecide && !isCskhLeader) {
+      if (isRegionAdmin && !canDeptAccess) {
+        throw forbidden('FORBIDDEN_DEPARTMENT_SCOPE', 'Admin miền chỉ có quyền xử lý đơn làm thêm giờ thuộc miền mình quản lý.');
+      }
+      throw forbidden(
+        'HR_ADMIN_ONLY_APPROVAL',
+        `Đơn làm thêm giờ (OT) mức từ 150% trở lên thuộc thẩm quyền ${actionVerb} của Nhân sự (HR), Leader CSKH, Ban Giám Đốc hoặc Admin miền phụ trách.`,
+      );
+    }
   }
 
   private async isHrActor(actor: AuthenticatedUser): Promise<boolean> {

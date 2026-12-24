@@ -31,7 +31,7 @@ export class EmployeeRequestsController {
     return this.employeeRequestsService.create(dto, actor);
   }
 
-  @Permissions('employee.request.approve')
+  @AnyPermissions('employee.request.approve', 'employee.request.read_financial')
   @Get()
   findAll(
     @CurrentUser() actor: AuthenticatedUser,

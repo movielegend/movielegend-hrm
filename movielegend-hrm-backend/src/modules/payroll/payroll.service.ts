@@ -844,10 +844,10 @@ export class PayrollService {
 
     // 2. Cập nhật lô ảnh phòng ban (DepartmentBatch) nếu có
     const userMember = await this.prisma.departmentMember.findFirst({
-      where: { userId: actor.userId },
+      where: { userId: actor.userId, leftAt: null },
       include: {
         department: {
-          select: { id: true, name: true, leaderUserId: true },
+          select: { id: true, name: true, leaderUserId: true, branch: { select: { regionId: true } } },
         },
       },
     });
@@ -939,22 +939,32 @@ export class PayrollService {
           recipientIdsSet.add(userMember.department.leaderUserId);
         }
 
-        // 4.2. Kế toán & Quản trị viên (ACCOUNTANT, ACCOUNTANT_LEAD, ADMIN, HR_MANAGER)
-        const financeUsers = await this.prisma.userRole.findMany({
-          where: {
-            role: {
-              code: { in: ['ACCOUNTANT', 'ACCOUNTANT_LEAD', 'ADMIN', 'HR_MANAGER'] },
+        // 4.2. Kế toán & Quản trị viên (ACCOUNTANT, ACCOUNTANT_LEAD, HR_MANAGER, Admin đúng miền / Admin tổng)
+        const [financeUsers, scopedAdminIds] = await Promise.all([
+          this.prisma.userRole.findMany({
+            where: {
+              role: {
+                code: { in: ['ACCOUNTANT', 'ACCOUNTANT_LEAD', 'HR_MANAGER'] },
+              },
+              user: {
+                isActive: true,
+                deletedAt: null,
+              },
             },
-            user: {
-              isActive: true,
-              deletedAt: null,
-            },
-          },
-          select: { userId: true },
-        });
+            select: { userId: true },
+          }),
+          this.notifications.findScopedAdminUserIds(this.prisma, {
+            regionId: userMember?.department?.branch?.regionId ?? null,
+          }),
+        ]);
         for (const fu of financeUsers) {
           if (fu.userId !== actor.userId) {
             recipientIdsSet.add(fu.userId);
+          }
+        }
+        for (const adminId of scopedAdminIds) {
+          if (adminId !== actor.userId) {
+            recipientIdsSet.add(adminId);
           }
         }
 

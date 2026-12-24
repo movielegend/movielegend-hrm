@@ -501,6 +501,7 @@ export class AuthService {
       if (roles.has('ACCOUNTANT_PAYROLL') || roles.has('ACCOUNTANT_LEAD')) {
         permissions.add('contract.sign_company');
         permissions.add('contract.read_all');
+        permissions.add('employee.request.read_financial');
       }
     }
     // Mọi nhân sự và trưởng phòng đều có quyền tạo và xem đơn của chính mình
@@ -687,6 +688,7 @@ export class AuthService {
       if (roles.includes('ACCOUNTANT_PAYROLL') || roles.includes('ACCOUNTANT_LEAD')) {
         permissions.add('contract.sign_company');
         permissions.add('contract.read_all');
+        permissions.add('employee.request.read_financial');
       }
     }
     permissions.add('employee.request');

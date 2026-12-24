@@ -1,6 +1,8 @@
 import { Controller, Post, Body, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { AiAssistantService } from './ai-assistant.service';
 
 export interface AskChatbotDto {
@@ -21,13 +23,13 @@ export class AiAssistantController {
 
   @Post('ask')
   @ApiOperation({ summary: 'Hỏi Trợ lý AI' })
-  async ask(@Body() dto: AskChatbotDto) {
+  async ask(@Body() dto: AskChatbotDto, @CurrentUser() actor: AuthenticatedUser) {
     const prompt = dto?.prompt;
     if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
       return { reply: 'Vui lòng nhập câu hỏi.' };
     }
 
-    const reply = await this.aiAssistantService.ask(prompt.trim(), dto?.history);
+    const reply = await this.aiAssistantService.ask(prompt.trim(), dto?.history, actor);
 
     return {
       reply,

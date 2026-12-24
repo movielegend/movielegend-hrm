@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'crypto';
-import { NotificationType, Prisma, TaskStatus } from '@prisma/client';
+import { NotificationType, Prisma, RoleScopeType, TaskStatus } from '@prisma/client';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { notFound } from '../../common/utils/error.util';
 import { PrismaService } from '../../database/prisma.service';
@@ -98,6 +98,41 @@ export class NotificationsService {
       select: { userId: true },
     });
     return [...new Set([...userRoles.map((ur) => ur.userId), ...deptMembers.map((dm) => dm.userId)])];
+  }
+
+  /**
+   * Tìm ID các Admin đang active phù hợp với phạm vi phòng ban / miền:
+   * - Admin GLOBAL (scopeType = GLOBAL hoặc scopeId = null): luôn nhận.
+   * - Admin REGION: chỉ nhận khi departmentId / regionId khớp đúng miền đó.
+   */
+  async findScopedAdminUserIds(
+    prismaClient?: Prisma.TransactionClient | PrismaService,
+    options?: { departmentId?: string | null; regionId?: string | null; roleCodes?: string[] },
+  ): Promise<string[]> {
+    const client = prismaClient || this.prisma;
+    let regionId = options?.regionId ?? null;
+    if (!regionId && options?.departmentId) {
+      const dept = await client.department.findUnique({
+        where: { id: options.departmentId },
+        select: { branch: { select: { regionId: true } } },
+      });
+      regionId = dept?.branch?.regionId ?? null;
+    }
+
+    const roleCodes = options?.roleCodes?.length ? options.roleCodes : ['ADMIN'];
+    const rows = await client.userRole.findMany({
+      where: {
+        role: { code: { in: roleCodes } },
+        user: { accountStatus: 'ACTIVE', isActive: true, deletedAt: null },
+        OR: [
+          { scopeType: RoleScopeType.GLOBAL },
+          { scopeId: null },
+          ...(regionId ? [{ scopeType: RoleScopeType.REGION, scopeId: regionId }] : []),
+        ],
+      },
+      select: { userId: true },
+    });
+    return [...new Set(rows.map((r) => r.userId))];
   }
 
   async notifyAccountantsOnHrEvent(

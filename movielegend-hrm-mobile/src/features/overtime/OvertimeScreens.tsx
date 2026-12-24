@@ -476,6 +476,14 @@ export function LeaderOvertimeApprovalsScreen() {
     const code = (typeof r === 'string' ? r : r?.code || r?.name || '').toUpperCase();
     return code.includes('HR');
   }) || (user?.department?.name || '').toLowerCase().includes('nhân sự');
+  const isLeader = user?.roles?.some((r: any) => {
+    const code = (typeof r === 'string' ? r : r?.code || r?.name || '').toUpperCase();
+    return code.includes('LEADER');
+  }) || Boolean((user as any)?.isDepartmentLeader);
+  const deptNameLower = (user?.department?.name || '').toLowerCase();
+  const isCskhLeader = Boolean(
+    isLeader && (deptNameLower.includes('cskh') || deptNameLower.includes('chăm sóc khách hàng'))
+  );
 
   const pending = usePendingOvertimeRequests({ page: 1, limit: 20, status: 'PENDING' });
   const approve = useApproveOvertimeRequest();
@@ -539,7 +547,7 @@ export function LeaderOvertimeApprovalsScreen() {
             (request as any)?.attachmentMetadata?.percent ||
             ((request as any)?.rate ? (request as any).rate * 100 : 100)
           );
-          const canApprove = percent >= 150 ? (isAdmin || isHr) : true;
+          const canApprove = percent >= 150 ? (isAdmin || isHr || isCskhLeader) : true;
 
           return (
             <SectionCard key={request.id}>
@@ -566,7 +574,7 @@ export function LeaderOvertimeApprovalsScreen() {
               ) : (
                 <View style={{ backgroundColor: '#FEF3C7', padding: 10, borderRadius: 8, marginTop: 8 }}>
                   <Text style={{ fontSize: 12, color: '#92400E' }}>
-                    Đơn OT {percent}% thuộc thẩm quyền phê duyệt của Nhân sự (HR) hoặc Ban Giám Đốc/Admin miền.
+                    Đơn OT {percent}% thuộc thẩm quyền phê duyệt của Nhân sự (HR), Leader CSKH hoặc Ban Giám Đốc/Admin miền.
                   </Text>
                 </View>
               )}

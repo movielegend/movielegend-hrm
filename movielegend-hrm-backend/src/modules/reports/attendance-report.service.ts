@@ -513,8 +513,7 @@ export class AttendanceReportService {
                   validLiveIntervals.push({ startMs: r.checkInAt.getTime(), endMs: r.checkOutAt.getTime() });
                 }
               }
-              // Quy định phòng Live: đủ 4h50p (290 phút) tính 1 công; miễn tạm trong các ngày isLiveMinExemptDate
-              attendance = (isLiveMinExemptDate(dateStr) || totalMinutes >= 290) ? 1 : 0;
+              attendance = 1;
             } else if (isApprovedAdjustment) {
               // Quên check-out có giải trình duyệt -> Lấy theo giờ giải trình
               checkOut = adjOutTime || null;
@@ -526,7 +525,7 @@ export class AttendanceReportService {
                 }
               }
               if (totalMinutes === 0) totalMinutes = 480;
-              attendance = (isLiveMinExemptDate(dateStr) || totalMinutes >= 290) ? 1 : 0;
+              attendance = 1;
             } else if (isPastDate) {
               // Quên check-out không có giải trình duyệt -> Miss checkout: 0 công, 0 giờ
               isMissCheckout = true;
@@ -1054,20 +1053,6 @@ export class AttendanceReportService {
           const reasonSuffix = reason ? ` (Lý do: ${reason})` : '';
           noteParts.push(`Đơn OT ca Live${timeRange} (${pct}%) đã được duyệt${reasonSuffix}`);
         }
-        if (
-          isLiveDepartment &&
-          !isLiveMinExemptDate(dateStr) &&
-          dayRecords.length > 0 &&
-          !isMissCheckout &&
-          checkOut &&
-          totalMinutes < 290 &&
-          !isDailyLeave &&
-          !businessTrip
-        ) {
-          const h = Math.floor(totalMinutes / 60);
-          const m = totalMinutes % 60;
-          noteParts.push(`Chưa đủ 4h50p ca Live (${h}h${String(m).padStart(2, '0')}p / 4h50p) - 0 công`);
-        }
         const hasLiveOtForDay = Boolean(isLiveDepartment && liveOt && liveValidMins > 0);
         if (otMins > 0 && otRequest && !hasLiveOtForDay) {
           const pct = Number(otRequest.proposedPercent) || (isHoliday || isWeekend ? 200 : 150);
@@ -1254,18 +1239,8 @@ export class AttendanceReportService {
           const otExcess = Math.max(0, approvedOtForDeduct - rawSurplusMinutes);
           officialTotalMinutes = Math.max(0, rawOfficialMins - otExcess);
 
-          // Đánh giá lại công ngày Live theo giờ chính thức sau khi trừ OT (chỉ áp dụng ngày đi làm thường, không phải nghỉ phép/làm bù; miễn tạm 14/12 và 17-20/12/2026)
           if (dayRecords.length > 0 && !isDailyLeave && !approvedCompForTarget && !approvedCompForCompDate) {
-            if (isLiveMinExemptDate(dateStr)) {
-              attendance = 1;
-            } else {
-              attendance = officialTotalMinutes >= 290 ? 1 : 0;
-              if (officialTotalMinutes < 290 && totalMinutes >= 290) {
-                const h = Math.floor(officialTotalMinutes / 60);
-                const m = officialTotalMinutes % 60;
-                noteParts.push(`Sau trừ OT còn ${h}h${String(m).padStart(2, '0')}p (< 4h50p) - 0 công`);
-              }
-            }
+            attendance = 1;
           }
         }
         const rowNotes = noteParts.join(' | ');

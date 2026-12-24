@@ -5,7 +5,7 @@ import { IsArray, IsBoolean, IsDateString, IsEnum, IsNumber, IsObject, IsOptiona
 
 export class CreateEmployeeRequestDto {
   @ApiProperty({ enum: EmployeeRequestType })
-  @IsEnum({ ...EmployeeRequestType, ACCOUNT_DELETION: 'ACCOUNT_DELETION', COMPENSATORY_WORK: 'COMPENSATORY_WORK' })
+  @IsEnum({ ...EmployeeRequestType, ACCOUNT_DELETION: 'ACCOUNT_DELETION', COMPENSATORY_WORK: 'COMPENSATORY_WORK', WORK_ADVANCE: 'WORK_ADVANCE' })
   type!: EmployeeRequestType;
 
   @ApiProperty()
@@ -49,7 +49,7 @@ export class CreateEmployeeRequestDto {
 export class EmployeeRequestQueryDto {
   @ApiPropertyOptional({ enum: EmployeeRequestType })
   @IsOptional()
-  @IsEnum({ ...EmployeeRequestType, ACCOUNT_DELETION: 'ACCOUNT_DELETION', COMPENSATORY_WORK: 'COMPENSATORY_WORK' })
+  @IsEnum({ ...EmployeeRequestType, ACCOUNT_DELETION: 'ACCOUNT_DELETION', COMPENSATORY_WORK: 'COMPENSATORY_WORK', WORK_ADVANCE: 'WORK_ADVANCE' })
   type?: EmployeeRequestType;
 
   @ApiPropertyOptional({ enum: EmployeeRequestStatus })

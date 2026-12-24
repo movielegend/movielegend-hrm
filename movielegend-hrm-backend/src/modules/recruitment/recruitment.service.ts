@@ -1628,44 +1628,39 @@ export class RecruitmentService {
    */
   private async getHrAndAdminUserIds(): Promise<string[]> {
     try {
-      const users = await this.prisma.user.findMany({
-        where: {
-          deletedAt: null,
-          OR: [
-            {
-              roles: {
-                some: {
-                  role: {
-                    code: { in: ['HR', 'ADMIN', 'SUPER_ADMIN', 'RECRUITER'] },
+      const [hrUsers, globalAdminIds] = await Promise.all([
+        this.prisma.user.findMany({
+          where: {
+            deletedAt: null,
+            accountStatus: 'ACTIVE',
+            OR: [
+              {
+                roles: {
+                  some: {
+                    role: {
+                      code: { in: ['HR', 'RECRUITER'] },
+                    },
                   },
                 },
               },
-            },
-            {
-              departmentLinks: {
-                some: {
-                  department: {
-                    name: { contains: 'Nhân sự', mode: 'insensitive' },
+              {
+                departmentLinks: {
+                  some: {
+                    leftAt: null,
+                    department: {
+                      name: { contains: 'Nhân sự', mode: 'insensitive' },
+                    },
                   },
                 },
               },
-            },
-          ],
-        },
-        select: { id: true },
-      });
+            ],
+          },
+          select: { id: true },
+        }),
+        this.notificationsService.findScopedAdminUserIds(this.prisma, { roleCodes: ['ADMIN', 'SUPER_ADMIN'] }),
+      ]);
 
-      if (users.length > 0) {
-        return users.map((u) => u.id);
-      }
-
-      // Fallback: nếu chưa có phân quyền HR riêng, gửi cho các tài khoản ADMIN/User
-      const admins = await this.prisma.user.findMany({
-        where: { deletedAt: null },
-        take: 10,
-        select: { id: true },
-      });
-      return admins.map((u) => u.id);
+      return [...new Set([...hrUsers.map((u) => u.id), ...globalAdminIds])];
     } catch (err: any) {
       this.logger.warn(`Lỗi tìm user HR/Admin: ${err.message}`);
       return [];
