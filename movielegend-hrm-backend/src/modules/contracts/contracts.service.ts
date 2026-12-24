@@ -641,6 +641,10 @@ Hãy đọc hình ảnh hợp đồng được đính kèm, bóc tách các thô
       let customFont: any = null;
       try {
         const fontCandidates = [
+          path.join(__dirname, '..', '..', 'assets', 'fonts', 'times.ttf'),
+          path.join(process.cwd(), 'src', 'assets', 'fonts', 'times.ttf'),
+          path.join(process.cwd(), 'movielegend-hrm-backend', 'src', 'assets', 'fonts', 'times.ttf'),
+          path.join(process.cwd(), 'dist', 'assets', 'fonts', 'times.ttf'),
           path.join(__dirname, '..', '..', 'assets', 'fonts', 'arial.ttf'),
           path.join(process.cwd(), 'src', 'assets', 'fonts', 'arial.ttf'),
           path.join(process.cwd(), 'movielegend-hrm-backend', 'src', 'assets', 'fonts', 'arial.ttf'),
@@ -651,7 +655,7 @@ Hãy đọc hình ảnh hợp đồng được đính kèm, bóc tách các thô
           const fontBytes = fs.readFileSync(fontPath);
           customFont = await pdfDoc.embedFont(fontBytes);
         } else {
-          console.warn('Could not find arial.ttf at candidate paths:', fontCandidates);
+          console.warn('Could not find times.ttf/arial.ttf at candidate paths:', fontCandidates);
         }
       } catch (fontErr) {
         console.error('Could not load custom font, falling back to default:', fontErr);
