@@ -1347,8 +1347,8 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
   }, [currentGroup, availableMembers, user?.id]);
 
   const mentionCandidates = useMemo(() => {
-    return availableMembers;
-  }, [availableMembers]);
+    return availableMembers.filter((m: any) => m.id !== user?.id);
+  }, [availableMembers, user?.id]);
 
   const callCandidates = useMemo(() => {
     return availableMembers.filter((m: any) => m.id !== user?.id);
@@ -1389,6 +1389,42 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
 
   const [showMentions, setShowMentions] = useState(false);
   const [mentionQuery, setMentionQuery] = useState('');
+
+  const filteredMentionItems = useMemo(() => {
+    const normalizeText = (s: string) =>
+      s
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'D')
+        .toLowerCase();
+
+    const q = normalizeText(mentionQuery.trim());
+    const matchedMembers = mentionCandidates.filter((e: any) =>
+      normalizeText(e.fullName ?? e.userCode ?? '').includes(q),
+    );
+
+    const isGroupChat = currentGroup?.type !== 'DIRECT';
+    const matchesAll =
+      !q ||
+      'all'.includes(q) ||
+      'tat ca'.includes(q) ||
+      'moi nguoi'.includes(q);
+
+    if (isGroupChat && matchesAll && mentionCandidates.length > 0) {
+      return [
+        {
+          id: '__ALL__',
+          isAll: true,
+          fullName: 'All',
+          subtitle: `Thông báo đến tất cả (${mentionCandidates.length} người)`,
+        },
+        ...matchedMembers,
+      ];
+    }
+
+    return matchedMembers;
+  }, [mentionCandidates, mentionQuery, currentGroup?.type]);
   const [mentions, setMentions] = useState<string[]>([]);
   const [isStickerOpen, setIsStickerOpen] = useState(false);
   const [isCallModalVisible, setIsCallModalVisible] = useState(false);
@@ -1704,7 +1740,7 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
 
   function handleTextChange(val: string) {
     setText(val);
-    const lastWord = val.split(' ').pop();
+    const lastWord = val.split(/\s+/).pop();
     if (lastWord?.startsWith('@')) {
       setShowMentions(true);
       setMentionQuery(lastWord.slice(1).toLowerCase());
@@ -1714,13 +1750,17 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
   }
 
   function handleSelectMention(emp: any) {
-    const words = text.split(' ');
-    words.pop();
-    const mentionText = `@${emp.fullName ?? emp.userCode}`;
-    const newText = words.length > 0 ? `${words.join(' ')} ${mentionText} ` : `${mentionText} `;
+    const match = text.match(/(^|\s)@[^\s]*$/);
+    const prefix = match ? text.slice(0, text.length - match[0].length) + match[1] : text;
+    const mentionText = emp.isAll ? '@All' : `@${emp.fullName ?? emp.userCode}`;
+    const newText = `${prefix}${mentionText} `;
     setText(newText);
-    if (!mentions.includes(emp.id)) {
-      setMentions([...mentions, emp.id]);
+
+    if (emp.isAll) {
+      const allIds = mentionCandidates.map((m: any) => m.id).filter(Boolean);
+      setMentions((prev) => Array.from(new Set([...prev, ...allIds])));
+    } else if (!mentions.includes(emp.id)) {
+      setMentions((prev) => [...prev, emp.id]);
     }
     setShowMentions(false);
   }
@@ -2323,24 +2363,66 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
             }
           />
 
-          {/* Mentions Popup */}
-          {showMentions && (
+          {/* Mentions Popup (Messenger Style) */}
+          {showMentions && filteredMentionItems.length > 0 && (
             <View style={styles.mentionListContainer}>
               <FlatList
-                data={mentionCandidates.filter((e: any) =>
-                  (e.fullName ?? e.userCode ?? '').toLowerCase().includes(mentionQuery)
-                )}
+                data={filteredMentionItems}
                 keyExtractor={(e) => e.id}
-                renderItem={({ item }) => (
-                  <Pressable style={styles.mentionItem} onPress={() => handleSelectMention(item)}>
-                    <View style={styles.mentionAvatar}>
-                      <Text style={styles.mentionAvatarText}>{getInitials(item.fullName ?? item.userCode)}</Text>
-                    </View>
-                    <Text style={styles.mentionName}>{item.fullName ?? item.userCode}</Text>
-                  </Pressable>
-                )}
+                style={{ maxHeight: 242 }}
+                showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
+                renderItem={({ item, index }) => {
+                  const avatarUri = item.avatarUrl ? resolveImageUrl(item.avatarUrl) : null;
+                  const isLast = index === filteredMentionItems.length - 1;
+                  return (
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.mentionItem,
+                        isLast && { borderBottomWidth: 0 },
+                        pressed && { backgroundColor: '#F8FAFC' },
+                      ]}
+                      onPress={() => handleSelectMention(item)}
+                    >
+                      {item.isAll ? (
+                        <View style={styles.mentionAllAvatar}>
+                          <MaterialCommunityIcons name="account-group" size={19} color="#FFFFFF" />
+                        </View>
+                      ) : avatarUri ? (
+                        <Image source={{ uri: avatarUri }} style={styles.mentionAvatarImage} />
+                      ) : (
+                        <View style={styles.mentionAvatar}>
+                          <Text style={styles.mentionAvatarText}>
+                            {getInitials(item.fullName ?? item.userCode)}
+                          </Text>
+                        </View>
+                      )}
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.mentionName} numberOfLines={1}>
+                          {item.isAll ? '@All' : (item.fullName ?? item.userCode)}
+                        </Text>
+                        {item.subtitle ? (
+                          <Text style={styles.mentionSubtitle} numberOfLines={1}>
+                            {item.subtitle}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </Pressable>
+                  );
+                }}
               />
+              <View style={styles.mentionFooterBar}>
+                <View style={styles.mentionFooterTabActive}>
+                  <Text style={styles.mentionFooterAtIcon}>@</Text>
+                </View>
+                <Pressable
+                  style={styles.mentionFooterCloseBtn}
+                  onPress={() => setShowMentions(false)}
+                  hitSlop={8}
+                >
+                  <MaterialCommunityIcons name="close" size={16} color="#64748B" />
+                </Pressable>
+              </View>
             </View>
           )}
 
@@ -4150,50 +4232,105 @@ const styles = StyleSheet.create({
   },
   mentionListContainer: {
     position: 'absolute',
-    bottom: 70,
-    left: spacing.md,
-    right: spacing.md,
-    maxHeight: 150,
-    backgroundColor: colors.surface,
-    borderRadius: 8,
+    bottom: 72,
+    left: 12,
+    right: 12,
+    maxHeight: 296,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: colors.border,
-    zIndex: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 5,
+    borderColor: '#E2E8F0',
+    zIndex: 30,
+    overflow: 'hidden',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.14,
+    shadowRadius: 16,
+    elevation: 10,
   },
   mentionItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: spacing.sm,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    borderBottomColor: '#F1F5F9',
   },
   mentionText: {
     fontSize: 14,
     color: colors.text,
   },
   mentionAvatar: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: '#F3F4F6',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 8,
+    marginRight: 12,
+  },
+  mentionAvatarImage: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    marginRight: 12,
+    backgroundColor: '#E2E8F0',
+  },
+  mentionAllAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#102739',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
   },
   mentionAvatarText: {
-    fontSize: 10,
+    fontSize: 13,
     fontWeight: '700',
     color: '#102739',
   },
   mentionName: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: colors.text,
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#0F172A',
+  },
+  mentionSubtitle: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  mentionFooterBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    backgroundColor: '#F8FAFC',
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+  },
+  mentionFooterTabActive: {
+    flex: 1,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 8,
+  },
+  mentionFooterAtIcon: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#102739',
+  },
+  mentionFooterCloseBtn: {
+    width: 34,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#EEF2F6',
   },
   // Recalled Message Styling
   recalledBubble: {

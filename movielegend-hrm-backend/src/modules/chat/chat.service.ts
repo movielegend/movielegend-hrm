@@ -225,41 +225,16 @@ export class ChatService {
 
           const notifyMembers = deptMembers.filter(m => m.userId !== userId);
           if (notifyMembers.length > 0) {
-            await this.prisma.$transaction(async (tx) => {
-              const notificationBody = message.content?.startsWith('GIPHY_STICKER:') || message.content?.startsWith('LOTTIE_STICKER:') || message.content?.startsWith('STATIC_STICKER:')
-                ? '[Nhãn dán]'
-                : message.content ?? (
-                    message.fileType === 'IMAGE'
-                      ? '[Hình ảnh]'
-                      : message.fileType === 'AUDIO'
-                        ? '[Tin nhắn thoại]'
-                        : message.fileType === 'VIDEO'
-                          ? '[Video]'
-                          : '[Tệp tin đính kèm]'
-                  );
-
-              const senderAvatarUrl = message.sender?.profile?.avatarUrl || null;
-              const payload = await this.notifications.createForUsers(
-                tx as any,
-                notifyMembers.map(m => m.userId),
-                {
-                  type: 'CHAT_MESSAGE',
-                  title: group.name || 'Phòng ban',
-                  body: notificationBody,
-                  metadata: {
-                    groupId: group.id,
-                    messageId: message.id,
-                    groupName: group.name || 'Chung',
-                    groupType: group.type,
-                    senderId: userId,
-                    senderName,
-                    senderAvatarUrl,
-                    fileType: message.fileType || null,
-                  }
-                }
-              );
-              if (payload) this.notifications.emitCreated(payload);
-            });
+            await this.dispatchGroupChatNotifications(
+              notifyMembers.map(m => m.userId),
+              {
+                group,
+                message,
+                senderId: userId,
+                senderName,
+                senderAvatarUrl: message.sender?.profile?.avatarUrl || null,
+              },
+            );
           }
         } else {
           const members = await this.prisma.chatGroupMember.findMany({
@@ -273,43 +248,16 @@ export class ChatService {
 
           const otherMembers = members.filter(m => m.userId !== userId);
           if (otherMembers.length > 0) {
-            await this.prisma.$transaction(async (tx) => {
-              const notificationBody = message.content?.startsWith('GIPHY_STICKER:') || message.content?.startsWith('LOTTIE_STICKER:') || message.content?.startsWith('STATIC_STICKER:')
-                ? '[Nhãn dán]'
-                : message.content ?? (
-                    message.fileType === 'IMAGE'
-                      ? '[Hình ảnh]'
-                      : message.fileType === 'AUDIO'
-                        ? '[Tin nhắn thoại]'
-                        : message.fileType === 'VIDEO'
-                          ? '[Video]'
-                          : '[Tệp tin đính kèm]'
-                  );
-
-              const senderAvatarUrl = message.sender?.profile?.avatarUrl || null;
-              const payload = await this.notifications.createForUsers(
-                tx as any,
-                otherMembers.map(m => m.userId),
-                {
-                  type: 'CHAT_MESSAGE',
-                  title: group.type === 'DIRECT' 
-                    ? senderName 
-                    : (group.name || 'Nhóm chat'),
-                  body: notificationBody,
-                  metadata: {
-                    groupId: group.id,
-                    messageId: message.id,
-                    groupName: group.name || (group.type === 'DIRECT' ? senderName : 'Cá nhân'),
-                    groupType: group.type,
-                    senderId: userId,
-                    senderName,
-                    senderAvatarUrl,
-                    fileType: message.fileType || null,
-                  }
-                }
-              );
-              if (payload) this.notifications.emitCreated(payload);
-            });
+            await this.dispatchGroupChatNotifications(
+              otherMembers.map(m => m.userId),
+              {
+                group,
+                message,
+                senderId: userId,
+                senderName,
+                senderAvatarUrl: message.sender?.profile?.avatarUrl || null,
+              },
+            );
           }
         }
       } catch (err) {
@@ -318,6 +266,114 @@ export class ChatService {
     });
 
     return message;
+  }
+
+  /**
+   * Dispatch chat notifications and split Firebase/Expo push alerts for @mentions and @All.
+   */
+  private async dispatchGroupChatNotifications(
+    recipientIds: string[],
+    params: {
+      group: { id: string; name: string | null; type: string };
+      message: { id: string; content: string | null; fileType: string | null; mentions: string[] };
+      senderId: string;
+      senderName: string;
+      senderAvatarUrl: string | null;
+    },
+  ) {
+    const { group, message, senderId, senderName, senderAvatarUrl } = params;
+    const uniqueRecipients = Array.from(new Set(recipientIds)).filter((id) => id && id !== senderId);
+    if (uniqueRecipients.length === 0) return;
+
+    const notificationBody =
+      message.content?.startsWith('GIPHY_STICKER:') ||
+      message.content?.startsWith('LOTTIE_STICKER:') ||
+      message.content?.startsWith('STATIC_STICKER:')
+        ? '[Nhãn dán]'
+        : message.content ??
+          (message.fileType === 'IMAGE'
+            ? '[Hình ảnh]'
+            : message.fileType === 'AUDIO'
+              ? '[Tin nhắn thoại]'
+              : message.fileType === 'VIDEO'
+                ? '[Video]'
+                : '[Tệp tin đính kèm]');
+
+    const mentionedSet = new Set((message.mentions ?? []).filter((id) => id && id !== senderId));
+    const isGroupChat = group.type !== 'DIRECT';
+    const mentionedUserIds = isGroupChat
+      ? uniqueRecipients.filter((id) => mentionedSet.has(id))
+      : [];
+    const regularUserIds = isGroupChat
+      ? uniqueRecipients.filter((id) => !mentionedSet.has(id))
+      : uniqueRecipients;
+
+    const isMentionAll =
+      isGroupChat &&
+      mentionedUserIds.length > 0 &&
+      (/@all\b/i.test(message.content ?? '') ||
+        (uniqueRecipients.length > 1 && mentionedUserIds.length === uniqueRecipients.length));
+
+    const defaultGroupName =
+      group.name || (group.type === 'DIRECT' ? senderName : group.type === 'DEPARTMENT' ? 'Phòng ban' : 'Nhóm chat');
+
+    const baseMetadata = {
+      groupId: group.id,
+      messageId: message.id,
+      groupName: group.name || (group.type === 'DIRECT' ? senderName : 'Chung'),
+      groupType: group.type,
+      senderId,
+      senderName,
+      senderAvatarUrl,
+      fileType: message.fileType || null,
+    };
+
+    const payloads = await this.prisma.$transaction(async (tx) => {
+      const created: Array<Awaited<ReturnType<NotificationsService['createForUsers']>>> = [];
+
+      if (mentionedUserIds.length > 0) {
+        const mentionTitle = isMentionAll
+          ? `${senderName} đã nhắc đến tất cả mọi người trong ${defaultGroupName}`
+          : `${senderName} đã nhắc đến bạn trong ${defaultGroupName}`;
+
+        const mentionPayload = await this.notifications.createForUsers(tx as any, mentionedUserIds, {
+          type: 'CHAT_MESSAGE',
+          title: mentionTitle,
+          body: notificationBody,
+          metadata: {
+            ...baseMetadata,
+            isMention: true,
+            isMentionAll,
+          },
+        });
+        if (mentionPayload) created.push(mentionPayload);
+      }
+
+      if (regularUserIds.length > 0) {
+        const regularTitle =
+          group.type === 'DIRECT'
+            ? senderName
+            : group.name || (group.type === 'DEPARTMENT' ? 'Phòng ban' : 'Nhóm chat');
+
+        const regularPayload = await this.notifications.createForUsers(tx as any, regularUserIds, {
+          type: 'CHAT_MESSAGE',
+          title: regularTitle,
+          body: notificationBody,
+          metadata: {
+            ...baseMetadata,
+            isMention: false,
+            isMentionAll: false,
+          },
+        });
+        if (regularPayload) created.push(regularPayload);
+      }
+
+      return created;
+    });
+
+    for (const payload of payloads) {
+      if (payload) this.notifications.emitCreated(payload);
+    }
   }
 
   private async getUnreadCounts(groupIds: string[], userId: string): Promise<Record<string, number>> {
