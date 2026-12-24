@@ -26,6 +26,7 @@ export function ContractSignatureModal({ visible, onClose, onSave, pdfUrl, field
   const { showAlert } = useAppAlert();
   
   const [filledValues, setFilledValues] = useState<Record<string, any>>({});
+  const [scrollEnabled, setScrollEnabled] = useState(true);
 
   React.useEffect(() => {
     if (visible && fieldsToFill.length > 0) {
@@ -135,7 +136,12 @@ export function ContractSignatureModal({ visible, onClose, onSave, pdfUrl, field
           </View>
         </View>
         
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 14 }}>
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 14 }}
+          scrollEnabled={scrollEnabled}
+          keyboardShouldPersistTaps="handled"
+        >
           {pdfUrl ? (
             <Pressable
               style={styles.pdfCard}
@@ -220,16 +226,26 @@ export function ContractSignatureModal({ visible, onClose, onSave, pdfUrl, field
             <Text style={{ fontSize: 13, color: '#64748B', marginBottom: 10 }}>
               Dùng ngón tay ký tên vào khung trắng bên dưới
             </Text>
-            <View style={styles.padWrapper}>
+            <View
+              style={styles.padWrapper}
+              onTouchStart={() => setScrollEnabled(false)}
+              onTouchEnd={() => setScrollEnabled(true)}
+              onTouchCancel={() => setScrollEnabled(true)}
+            >
               <SignatureScreen
                 ref={ref}
+                onBegin={() => setScrollEnabled(false)}
+                onEnd={() => setScrollEnabled(true)}
                 onOK={handleSignature}
+                scrollable={false}
                 descriptionText="Ký tên của bạn"
                 clearText="Xóa"
                 confirmText="Lưu"
                 webStyle={`
-                  .m-signature-pad { box-shadow: none; border: none; }
-                  .m-signature-pad--body { border: none; }
+                  html, body { touch-action: none; overscroll-behavior: none; overflow: hidden; }
+                  .m-signature-pad { box-shadow: none; border: none; touch-action: none; }
+                  .m-signature-pad--body { border: none; touch-action: none; }
+                  .m-signature-pad--body canvas { touch-action: none; }
                   .m-signature-pad--footer { display: none; margin: 0px; }
                 `}
               />
