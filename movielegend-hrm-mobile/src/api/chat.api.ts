@@ -172,4 +172,65 @@ export async function deleteConversationApi(groupId: string) {
   }
 }
 
+export async function updateChatGroupApi(groupId: string, body: { name?: string; avatarUrl?: string | null }) {
+  const response = await apiClient.patch<ApiResponse<ChatGroup>>(`/chat/groups/${groupId}`, body);
+  return unwrapData(response);
+}
+
+export async function addGroupMembersApi(groupId: string, userIds: string[]) {
+  const response = await apiClient.post<ApiResponse<{ success: boolean; addedCount: number }>>(
+    `/chat/groups/${groupId}/members`,
+    { userIds },
+  );
+  return unwrapData(response);
+}
+
+export async function leaveChatGroupApi(groupId: string) {
+  const response = await apiClient.post<ApiResponse<{ success: boolean }>>(`/chat/groups/${groupId}/leave`);
+  return unwrapData(response);
+}
+
+export async function fetchGroupMediaApi(groupId: string, type?: 'IMAGE' | 'FILE' | 'LINK') {
+  const response = await apiClient.get<ApiResponse<{ items: any[] }>>(
+    `/chat/groups/${groupId}/media`,
+    { params: type ? { type } : undefined },
+  );
+  return unwrapData(response);
+}
+
+export async function searchGroupMessagesApi(groupId: string, q: string) {
+  const response = await apiClient.get<ApiResponse<{ items: any[] }>>(
+    `/chat/groups/${groupId}/messages/search`,
+    { params: { q } },
+  );
+  return unwrapData(response);
+}
+
+export async function togglePinMessageApi(groupId: string, messageId: string) {
+  const response = await apiClient.post<ApiResponse<{ pinned: boolean; message: any }>>(
+    `/chat/groups/${groupId}/messages/${messageId}/pin`,
+  );
+  return unwrapData(response);
+}
+
+export async function fetchPinnedMessagesApi(groupId: string) {
+  const response = await apiClient.get<ApiResponse<{ items: any[] }>>(`/chat/groups/${groupId}/pinned`);
+  return unwrapData(response);
+}
+
+export async function toggleMuteGroupApi(groupId: string, isMuted?: boolean) {
+  const response = await apiClient.patch<ApiResponse<{ isMuted: boolean }>>(
+    `/chat/groups/${groupId}/mute`,
+    { isMuted },
+  );
+  return unwrapData(response);
+}
+
+export async function fetchGroupSettingsApi(groupId: string) {
+  const response = await apiClient.get<ApiResponse<{ isMuted: boolean; pinnedCount: number }>>(
+    `/chat/groups/${groupId}/settings`,
+  );
+  return unwrapData(response);
+}
+
 

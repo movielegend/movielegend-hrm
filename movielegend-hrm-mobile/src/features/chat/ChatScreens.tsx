@@ -40,6 +40,7 @@ import { colors } from '../../theme/colors';
 import { spacing } from '../../theme/spacing';
 import { normalizeApiError } from '../../utils/api-error';
 import { useChatGroups, useAllChatGroups, useChatMessages, useSendMessage, useMarkGroupAsRead, useDeleteMessage, useReactMessage, useMessageReactionDetails, useMessageSeenDetails, useGroupMembers, useCreateCustomChat, useDeleteConversation } from '../../hooks/useChat';
+import { GroupInfoModal } from './GroupInfoModal';
 import { useScopedEmployees } from '../../hooks/useEmployees';
 import { usePublicDepartments } from '../../hooks/useDepartments';
 import { uploadFile } from '../../api/uploads.api';
@@ -1389,6 +1390,7 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
 
   const [showMentions, setShowMentions] = useState(false);
   const [mentionQuery, setMentionQuery] = useState('');
+  const [showGroupInfoModal, setShowGroupInfoModal] = useState(false);
 
   const filteredMentionItems = useMemo(() => {
     const normalizeText = (s: string) =>
@@ -1900,52 +1902,74 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
               <MaterialCommunityIcons name="chevron-left" size={28} color="#FFFFFF" />
             </TouchableOpacity>
 
-            <View style={adminChatStyles.roomAvatarCircle}>
-              {otherUserAvatar ? (
-                <Image
-                  source={{ uri: otherUserAvatar }}
-                  style={{ width: 38, height: 38, borderRadius: 19 }}
-                />
-              ) : currentGroup?.type === 'DIRECT' ? (
-                <View style={[adminChatStyles.roomAvatarCircle, { backgroundColor: getAvatarColor((decodeURIComponent(groupName || '') || currentGroup?.name || 'User').replace('NV000001', 'Admin')).bg }]}>
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: getAvatarColor((decodeURIComponent(groupName || '') || currentGroup?.name || 'User').replace('NV000001', 'Admin')).text }}>
-                    {getInitials((decodeURIComponent(groupName || '') || currentGroup?.name || 'User').replace('NV000001', 'Admin'))}
-                  </Text>
-                </View>
-              ) : (
-                <MaterialCommunityIcons
-                  name="account-group"
-                  size={20}
-                  color="#102739"
-                />
-              )}
-            </View>
-
-            <View style={adminChatStyles.roomHeaderInfo}>
-              <Text style={adminChatStyles.roomHeaderTitle} numberOfLines={1}>
-                {(decodeURIComponent(groupName || '') || currentGroup?.name || 'Nhóm chat').replace('NV000001', 'Admin')}
-              </Text>
-              {currentGroup?.type === 'DIRECT' && otherUserId ? (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                  {getRoomUserPresence(otherUserId).isOnline ? (
-                    <>
-                      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#22C55E' }} />
-                      <Text style={[adminChatStyles.roomHeaderSubtitle, { color: '#4ADE80', fontWeight: '600' }]} numberOfLines={1}>
-                        Đang hoạt động
-                      </Text>
-                    </>
-                  ) : (
-                    <Text style={adminChatStyles.roomHeaderSubtitle} numberOfLines={1}>
-                      {formatRoomUserPresence(otherUserId) || `${sortedMessages.length} tin nhắn`}
+            <TouchableOpacity
+              onPress={() => setShowGroupInfoModal(true)}
+              activeOpacity={0.75}
+              style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}
+            >
+              <View style={adminChatStyles.roomAvatarCircle}>
+                {otherUserAvatar ? (
+                  <Image
+                    source={{ uri: otherUserAvatar }}
+                    style={{ width: 38, height: 38, borderRadius: 19 }}
+                  />
+                ) : (currentGroup as any)?.avatarUrl ? (
+                  <Image
+                    source={{ uri: resolveImageUrl((currentGroup as any).avatarUrl) || undefined }}
+                    style={{ width: 38, height: 38, borderRadius: 19 }}
+                  />
+                ) : currentGroup?.type === 'DIRECT' ? (
+                  <View style={[adminChatStyles.roomAvatarCircle, { backgroundColor: getAvatarColor((decodeURIComponent(groupName || '') || currentGroup?.name || 'User').replace('NV000001', 'Admin')).bg }]}>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: getAvatarColor((decodeURIComponent(groupName || '') || currentGroup?.name || 'User').replace('NV000001', 'Admin')).text }}>
+                      {getInitials((decodeURIComponent(groupName || '') || currentGroup?.name || 'User').replace('NV000001', 'Admin'))}
                     </Text>
-                  )}
-                </View>
-              ) : (
-                <Text style={adminChatStyles.roomHeaderSubtitle} numberOfLines={1}>
-                  {sortedMessages.length} tin nhắn
+                  </View>
+                ) : (
+                  <MaterialCommunityIcons
+                    name="account-group"
+                    size={20}
+                    color="#102739"
+                  />
+                )}
+              </View>
+
+              <View style={adminChatStyles.roomHeaderInfo}>
+                <Text style={adminChatStyles.roomHeaderTitle} numberOfLines={1}>
+                  {(decodeURIComponent(groupName || '') || currentGroup?.name || 'Nhóm chat').replace('NV000001', 'Admin')}
                 </Text>
-              )}
-            </View>
+                {currentGroup?.type === 'DIRECT' && otherUserId ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                    {getRoomUserPresence(otherUserId).isOnline ? (
+                      <>
+                        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#22C55E' }} />
+                        <Text style={[adminChatStyles.roomHeaderSubtitle, { color: '#4ADE80', fontWeight: '600' }]} numberOfLines={1}>
+                          Đang hoạt động
+                        </Text>
+                      </>
+                    ) : (
+                      <Text style={adminChatStyles.roomHeaderSubtitle} numberOfLines={1}>
+                        {formatRoomUserPresence(otherUserId) || `${sortedMessages.length} tin nhắn`}
+                      </Text>
+                    )}
+                  </View>
+                ) : (
+                  (() => {
+                    const memberCount = availableMembers.length || (currentGroup as any)?._count?.members || 0;
+                    const onlineCount = availableMembers.filter((m: any) => getRoomUserPresence(m.id).isOnline).length;
+                    return (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                        {onlineCount > 0 && (
+                          <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#22C55E' }} />
+                        )}
+                        <Text style={adminChatStyles.roomHeaderSubtitle} numberOfLines={1}>
+                          {memberCount} thành viên{onlineCount > 0 ? ` • ${onlineCount} đang hoạt động` : ''}
+                        </Text>
+                      </View>
+                    );
+                  })()
+                )}
+              </View>
+            </TouchableOpacity>
 
             <View style={adminChatStyles.roomHeaderRightActions}>
               <TouchableOpacity
@@ -1964,6 +1988,14 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
               </TouchableOpacity>
 
               <TouchableOpacity
+                onPress={() => setShowGroupInfoModal(true)}
+                style={adminChatStyles.roomActionIconBtn}
+                hitSlop={8}
+              >
+                <MaterialCommunityIcons name="information-outline" size={22} color="#FFFFFF" />
+              </TouchableOpacity>
+
+              <TouchableOpacity
                 onPress={() => setRoomMenuVisible(true)}
                 style={adminChatStyles.roomActionIconBtn}
                 hitSlop={8}
@@ -1972,6 +2004,17 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
               </TouchableOpacity>
             </View>
           </View>
+
+          <GroupInfoModal
+            visible={showGroupInfoModal}
+            onClose={() => setShowGroupInfoModal(false)}
+            groupId={groupId}
+            groupName={(decodeURIComponent(groupName || '') || currentGroup?.name || 'Nhóm chat').replace('NV000001', 'Admin')}
+            groupType={currentGroup?.type}
+            groupAvatarUrl={(currentGroup as any)?.avatarUrl}
+            members={availableMembers}
+            messages={sortedMessages}
+          />
 
           {/* Messages */}
           <FlatList

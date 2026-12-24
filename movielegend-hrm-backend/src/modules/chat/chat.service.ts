@@ -282,7 +282,19 @@ export class ChatService {
     },
   ) {
     const { group, message, senderId, senderName, senderAvatarUrl } = params;
-    const uniqueRecipients = Array.from(new Set(recipientIds)).filter((id) => id && id !== senderId);
+    const rawRecipients = Array.from(new Set(recipientIds)).filter((id) => id && id !== senderId);
+    if (rawRecipients.length === 0) return;
+
+    const mutedMembers = await this.prisma.chatGroupMember.findMany({
+      where: {
+        groupId: group.id,
+        userId: { in: rawRecipients },
+        isMuted: true,
+      },
+      select: { userId: true },
+    });
+    const mutedSet = new Set(mutedMembers.map((m) => m.userId));
+    const uniqueRecipients = rawRecipients.filter((id) => !mutedSet.has(id));
     if (uniqueRecipients.length === 0) return;
 
     const notificationBody =
@@ -1182,5 +1194,288 @@ export class ChatService {
         },
         readAt: m.lastReadAt
       }));
+  }
+
+  async updateGroup(
+    groupId: string,
+    body: { name?: string; avatarUrl?: string | null },
+    actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser,
+  ) {
+    const group = await this.prisma.chatGroup.findUnique({
+      where: { id: groupId },
+      include: { members: { select: { userId: true } } },
+    });
+    if (!group) throw new NotFoundException('Chat group not found');
+    const hasAccess = await this.checkGroupAccess(group, actor);
+    if (!hasAccess) throw new ForbiddenException('Bạn không có quyền chỉnh sửa nhóm này');
+    if (group.type === 'DIRECT') {
+      throw new ForbiddenException('Không thể đổi tên đoạn chat 1-1');
+    }
+
+    const updated = await this.prisma.chatGroup.update({
+      where: { id: groupId },
+      data: {
+        ...(body.name !== undefined && body.name.trim() ? { name: body.name.trim() } : {}),
+        ...(body.avatarUrl !== undefined ? { avatarUrl: body.avatarUrl } : {}),
+      },
+    });
+
+    this.realtime.emitToRoom(`group:${groupId}`, 'chat:group_updated', { groupId, group: updated });
+    this.realtime.emitToRoom('company', 'chat:group_updated', { groupId, group: updated });
+    return updated;
+  }
+
+  async addGroupMembers(
+    groupId: string,
+    userIds: string[],
+    actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser,
+  ) {
+    const group = await this.prisma.chatGroup.findUnique({
+      where: { id: groupId },
+      include: { members: { select: { userId: true } } },
+    });
+    if (!group) throw new NotFoundException('Chat group not found');
+    const hasAccess = await this.checkGroupAccess(group, actor);
+    if (!hasAccess) throw new ForbiddenException('Bạn không có quyền thêm thành viên');
+    if (group.type === 'DIRECT') {
+      throw new ForbiddenException('Không thể thêm thành viên vào đoạn chat 1-1');
+    }
+
+    const existingIds = new Set(group.members.map((m) => m.userId));
+    const toAdd = Array.from(new Set(userIds || [])).filter((id) => id && !existingIds.has(id));
+    if (toAdd.length > 0) {
+      await this.prisma.chatGroupMember.createMany({
+        data: toAdd.map((userId) => ({ groupId, userId })),
+        skipDuplicates: true,
+      });
+      for (const uid of toAdd) {
+        this.realtime.emitToUser(uid, 'chat:group_updated', { groupId });
+      }
+    }
+    this.realtime.emitToRoom(`group:${groupId}`, 'chat:group_updated', { groupId });
+    return { success: true, addedCount: toAdd.length };
+  }
+
+  async leaveGroup(
+    groupId: string,
+    actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser,
+  ) {
+    const group = await this.prisma.chatGroup.findUnique({ where: { id: groupId } });
+    if (!group) throw new NotFoundException('Chat group not found');
+    if (group.type !== 'CUSTOM') {
+      throw new ForbiddenException('Chỉ có thể rời khỏi nhóm chat tùy chỉnh');
+    }
+
+    await this.prisma.chatGroupMember.deleteMany({
+      where: { groupId, userId: actor.userId },
+    });
+    this.realtime.emitToUser(actor.userId, 'chat:group_updated', { groupId, left: true });
+    this.realtime.emitToRoom(`group:${groupId}`, 'chat:group_updated', { groupId });
+    return { success: true };
+  }
+
+  async getGroupMedia(
+    groupId: string,
+    actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser,
+    type?: 'IMAGE' | 'FILE' | 'LINK',
+  ) {
+    const group = await this.prisma.chatGroup.findUnique({
+      where: { id: groupId },
+      include: { members: { select: { userId: true } } },
+    });
+    if (!group) throw new NotFoundException('Chat group not found');
+    const hasAccess = await this.checkGroupAccess(group, actor);
+    if (!hasAccess) throw new ForbiddenException('Không có quyền xem dữ liệu nhóm này');
+
+    const messages = await this.prisma.chatMessage.findMany({
+      where: {
+        groupId,
+        OR: [
+          { fileUrl: { not: null } },
+          { content: { contains: 'http', mode: 'insensitive' } },
+        ],
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 150,
+      select: {
+        id: true,
+        content: true,
+        fileUrl: true,
+        fileType: true,
+        fileName: true,
+        createdAt: true,
+        sender: {
+          select: {
+            id: true,
+            userCode: true,
+            profile: { select: { fullName: true } },
+          },
+        },
+      },
+    });
+
+    const items = messages.filter((m) => {
+      const ft = String(m.fileType || '').toUpperCase();
+      const url = String(m.fileUrl || '').toLowerCase();
+      const isImg =
+        ft === 'IMAGE' ||
+        ft === 'IMAGE_ALBUM' ||
+        ft.startsWith('IMAGE/') ||
+        /\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(url);
+      const hasHttp = Boolean(m.content && /https?:\/\/\S+/i.test(m.content));
+      if (type === 'IMAGE') return isImg && Boolean(m.fileUrl);
+      if (type === 'FILE') return Boolean(m.fileUrl) && !isImg;
+      if (type === 'LINK') return hasHttp;
+      return true;
+    });
+
+    return { items };
+  }
+
+  async searchGroupMessages(
+    groupId: string,
+    actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser,
+    q: string,
+  ) {
+    const group = await this.prisma.chatGroup.findUnique({
+      where: { id: groupId },
+      include: { members: { select: { userId: true } } },
+    });
+    if (!group) throw new NotFoundException('Chat group not found');
+    const hasAccess = await this.checkGroupAccess(group, actor);
+    if (!hasAccess) throw new ForbiddenException('Không có quyền tìm kiếm trong nhóm này');
+
+    const trimmed = q.trim();
+    if (!trimmed) return { items: [] };
+
+    const items = await this.prisma.chatMessage.findMany({
+      where: {
+        groupId,
+        content: { contains: trimmed, mode: 'insensitive' },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 40,
+      select: {
+        id: true,
+        content: true,
+        createdAt: true,
+        sender: {
+          select: {
+            id: true,
+            userCode: true,
+            profile: { select: { fullName: true, avatarUrl: true } },
+          },
+        },
+      },
+    });
+
+    return { items };
+  }
+
+  async togglePinMessage(
+    groupId: string,
+    messageId: string,
+    actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser,
+  ) {
+    const group = await this.prisma.chatGroup.findUnique({
+      where: { id: groupId },
+      include: { members: { select: { userId: true } } },
+    });
+    if (!group) throw new NotFoundException('Chat group not found');
+    const hasAccess = await this.checkGroupAccess(group, actor);
+    if (!hasAccess) throw new ForbiddenException('Không có quyền ghim tin nhắn');
+
+    const msg = await this.prisma.chatMessage.findUnique({
+      where: { id: messageId },
+      select: { id: true, groupId: true, pinnedAt: true },
+    });
+    if (!msg || msg.groupId !== groupId) throw new NotFoundException('Message not found');
+
+    const nextPinned = !msg.pinnedAt;
+    const updated = await this.prisma.chatMessage.update({
+      where: { id: messageId },
+      data: {
+        pinnedAt: nextPinned ? new Date() : null,
+        pinnedById: nextPinned ? actor.userId : null,
+      },
+    });
+
+    this.realtime.emitToRoom(`group:${groupId}`, 'chat:group_updated', { groupId });
+    return { pinned: nextPinned, message: updated };
+  }
+
+  async getPinnedMessages(
+    groupId: string,
+    actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser,
+  ) {
+    const group = await this.prisma.chatGroup.findUnique({
+      where: { id: groupId },
+      include: { members: { select: { userId: true } } },
+    });
+    if (!group) throw new NotFoundException('Chat group not found');
+    const hasAccess = await this.checkGroupAccess(group, actor);
+    if (!hasAccess) throw new ForbiddenException('Không có quyền xem tin đã ghim');
+
+    const items = await this.prisma.chatMessage.findMany({
+      where: { groupId, pinnedAt: { not: null } },
+      orderBy: { pinnedAt: 'desc' },
+      select: {
+        id: true,
+        content: true,
+        fileUrl: true,
+        fileType: true,
+        fileName: true,
+        pinnedAt: true,
+        createdAt: true,
+        sender: {
+          select: {
+            id: true,
+            userCode: true,
+            profile: { select: { fullName: true, avatarUrl: true } },
+          },
+        },
+      },
+    });
+
+    return { items };
+  }
+
+  async toggleMuteGroup(
+    groupId: string,
+    actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser,
+    isMuted?: boolean,
+  ) {
+    const existing = await this.prisma.chatGroupMember.findUnique({
+      where: { groupId_userId: { groupId, userId: actor.userId } },
+    });
+    const nextMuted = isMuted !== undefined ? Boolean(isMuted) : !existing?.isMuted;
+
+    await this.prisma.chatGroupMember.upsert({
+      where: { groupId_userId: { groupId, userId: actor.userId } },
+      create: { groupId, userId: actor.userId, isMuted: nextMuted },
+      update: { isMuted: nextMuted },
+    });
+
+    return { isMuted: nextMuted };
+  }
+
+  async getGroupMemberSettings(
+    groupId: string,
+    actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser,
+  ) {
+    const [member, pinnedCount] = await Promise.all([
+      this.prisma.chatGroupMember.findUnique({
+        where: { groupId_userId: { groupId, userId: actor.userId } },
+        select: { isMuted: true },
+      }),
+      this.prisma.chatMessage.count({
+        where: { groupId, pinnedAt: { not: null } },
+      }),
+    ]);
+
+    return {
+      isMuted: Boolean(member?.isMuted),
+      pinnedCount,
+    };
   }
 }

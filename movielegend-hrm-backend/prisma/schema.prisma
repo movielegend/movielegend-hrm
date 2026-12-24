@@ -3171,8 +3171,10 @@ model PostComment {
   authorId  String   @db.Uuid
   parentId  String?  @db.Uuid
   content   String
-  reactions Json?    @default("{}")
-  createdAt DateTime @default(now())
+  reactions  Json?     @default("{}")
+  pinnedAt   DateTime?
+  pinnedById String?   @db.Uuid
+  createdAt  DateTime  @default(now())
   updatedAt DateTime @updatedAt
 
   post    NewsfeedPost  @relation(fields: [postId], references: [id], onDelete: Cascade)
@@ -3210,6 +3212,7 @@ model ChatGroup {
   departmentId String?       @unique @db.Uuid
   taskId       String?       @unique @db.Uuid
   name         String?
+  avatarUrl    String?
   type         ChatGroupType @default(CUSTOM)
   isArchived   Boolean       @default(false)
   createdAt    DateTime      @default(now())
@@ -3230,6 +3233,7 @@ model ChatGroupMember {
   joinedAt   DateTime  @default(now())
   clearedAt  DateTime?
   lastReadAt DateTime?
+  isMuted    Boolean   @default(false)
 
   group ChatGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
   user  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -3249,8 +3253,10 @@ model ChatMessage {
   fileType  String?
   fileName  String?
   mentions  String[] @db.Uuid
-  reactions Json?    @default("{}")
-  createdAt DateTime @default(now())
+  reactions  Json?     @default("{}")
+  pinnedAt   DateTime?
+  pinnedById String?   @db.Uuid
+  createdAt  DateTime  @default(now())
   updatedAt DateTime @updatedAt
 
   group   ChatGroup     @relation(fields: [groupId], references: [id], onDelete: Cascade)

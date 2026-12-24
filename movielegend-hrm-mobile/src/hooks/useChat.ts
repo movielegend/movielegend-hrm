@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { fetchMyChatGroups, fetchAllChatGroups, fetchChatMessages, sendChatMessage, createDirectChat, createCustomChat, markGroupAsRead, deleteChatMessage, reactChatMessage, fetchMessageReactionDetails, fetchMessageSeenDetails, deleteConversationApi, type SendMessagePayload } from '../api/chat.api';
+import { fetchMyChatGroups, fetchAllChatGroups, fetchChatMessages, sendChatMessage, createDirectChat, createCustomChat, markGroupAsRead, deleteChatMessage, reactChatMessage, fetchMessageReactionDetails, fetchMessageSeenDetails, deleteConversationApi, updateChatGroupApi, addGroupMembersApi, leaveChatGroupApi, fetchGroupMediaApi, searchGroupMessagesApi, togglePinMessageApi, fetchPinnedMessagesApi, toggleMuteGroupApi, fetchGroupSettingsApi, type SendMessagePayload } from '../api/chat.api';
 import { chatKeys } from '../constants/queryKeys';
 
 export function useChatGroups() {
@@ -388,6 +388,91 @@ export function useDeleteConversation() {
     },
   });
 }
+
+export function useGroupSettings(groupId: string, enabled = true) {
+  return useQuery({
+    queryKey: ['chat', 'group-settings', groupId],
+    queryFn: () => fetchGroupSettingsApi(groupId),
+    enabled: Boolean(groupId) && enabled,
+    staleTime: 1000 * 10,
+  });
+}
+
+export function useGroupMedia(groupId: string, type?: 'IMAGE' | 'FILE' | 'LINK', enabled = true) {
+  return useQuery({
+    queryKey: ['chat', 'group-media', groupId, type ?? 'ALL'],
+    queryFn: () => fetchGroupMediaApi(groupId, type),
+    enabled: Boolean(groupId) && enabled,
+    staleTime: 1000 * 15,
+  });
+}
+
+export function usePinnedMessages(groupId: string, enabled = true) {
+  return useQuery({
+    queryKey: ['chat', 'group-pinned', groupId],
+    queryFn: () => fetchPinnedMessagesApi(groupId),
+    enabled: Boolean(groupId) && enabled,
+    staleTime: 1000 * 15,
+  });
+}
+
+export function useUpdateChatGroup(groupId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { name?: string; avatarUrl?: string | null }) => updateChatGroupApi(groupId, body),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: chatKeys.groups() });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.allGroups() });
+    },
+  });
+}
+
+export function useAddGroupMembers(groupId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (userIds: string[]) => addGroupMembersApi(groupId, userIds),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'groups', groupId, 'members'] });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.groups() });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.allGroups() });
+    },
+  });
+}
+
+export function useLeaveChatGroup(groupId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => leaveChatGroupApi(groupId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: chatKeys.groups() });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.allGroups() });
+    },
+  });
+}
+
+export function useTogglePinMessage(groupId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (messageId: string) => togglePinMessageApi(groupId, messageId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'group-pinned', groupId] });
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'group-settings', groupId] });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.messages(groupId) });
+    },
+  });
+}
+
+export function useToggleMuteGroup(groupId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (isMuted?: boolean) => toggleMuteGroupApi(groupId, isMuted),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'group-settings', groupId] });
+    },
+  });
+}
+
+export { searchGroupMessagesApi };
 
 
 

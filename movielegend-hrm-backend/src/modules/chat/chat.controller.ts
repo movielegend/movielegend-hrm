@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Delete } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, Delete } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ChatService } from './chat.service';
 import { BirthdayAnnouncementService } from './birthday-announcement.service';
@@ -166,5 +166,92 @@ export class ChatController {
   ) {
     const date = targetDate ? new Date(targetDate) : undefined;
     return this.birthdayService.checkAndSendBirthdayAnnouncements(date);
+  }
+
+  @ApiOperation({ summary: 'Cập nhật tên hoặc ảnh đại diện nhóm chat' })
+  @Patch('groups/:groupId')
+  updateGroup(
+    @Param('groupId') groupId: string,
+    @Body() body: { name?: string; avatarUrl?: string | null },
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.chatService.updateGroup(groupId, body, user);
+  }
+
+  @ApiOperation({ summary: 'Thêm thành viên vào nhóm chat' })
+  @Post('groups/:groupId/members')
+  addGroupMembers(
+    @Param('groupId') groupId: string,
+    @Body('userIds') userIds: string[],
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.chatService.addGroupMembers(groupId, userIds, user);
+  }
+
+  @ApiOperation({ summary: 'Rời khỏi nhóm chat tùy chỉnh' })
+  @Post('groups/:groupId/leave')
+  leaveGroup(
+    @Param('groupId') groupId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.chatService.leaveGroup(groupId, user);
+  }
+
+  @ApiOperation({ summary: 'Lấy danh sách ảnh, file, liên kết trong nhóm' })
+  @Get('groups/:groupId/media')
+  getGroupMedia(
+    @Param('groupId') groupId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('type') type?: 'IMAGE' | 'FILE' | 'LINK',
+  ) {
+    return this.chatService.getGroupMedia(groupId, user, type);
+  }
+
+  @ApiOperation({ summary: 'Tìm kiếm tin nhắn trong nhóm' })
+  @Get('groups/:groupId/messages/search')
+  searchMessages(
+    @Param('groupId') groupId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('q') q?: string,
+  ) {
+    return this.chatService.searchGroupMessages(groupId, user, q || '');
+  }
+
+  @ApiOperation({ summary: 'Ghim hoặc bỏ ghim tin nhắn' })
+  @Post('groups/:groupId/messages/:messageId/pin')
+  togglePinMessage(
+    @Param('groupId') groupId: string,
+    @Param('messageId') messageId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.chatService.togglePinMessage(groupId, messageId, user);
+  }
+
+  @ApiOperation({ summary: 'Lấy danh sách tin nhắn đã ghim trong nhóm' })
+  @Get('groups/:groupId/pinned')
+  getPinnedMessages(
+    @Param('groupId') groupId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.chatService.getPinnedMessages(groupId, user);
+  }
+
+  @ApiOperation({ summary: 'Bật/tắt thông báo nhóm chat' })
+  @Patch('groups/:groupId/mute')
+  toggleMuteGroup(
+    @Param('groupId') groupId: string,
+    @Body('isMuted') isMuted: boolean | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.chatService.toggleMuteGroup(groupId, user, isMuted);
+  }
+
+  @ApiOperation({ summary: 'Lấy trạng thái tắt thông báo và số tin đã ghim của nhóm' })
+  @Get('groups/:groupId/settings')
+  getGroupSettings(
+    @Param('groupId') groupId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.chatService.getGroupMemberSettings(groupId, user);
   }
 }
