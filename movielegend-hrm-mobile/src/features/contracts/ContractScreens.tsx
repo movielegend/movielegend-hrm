@@ -3381,37 +3381,22 @@ export function LeaderContractListScreen() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
 
-  const departmentId = user?.department?.id;
-  const {
-    data: departmentContracts,
-    refetch: refetchDept,
-    isRefetching: isRefetchingDept,
-  } = useContracts(departmentId);
   const {
     data: myContracts,
     refetch: refetchMy,
     isRefetching: isRefetchingMy,
   } = useMyContracts();
 
-  const [activeTab, setActiveTab] = useState<"MY_CONTRACTS" | "TEAM_CONTRACTS">(
-    "MY_CONTRACTS",
-  );
   const [filter, setFilter] = useState<"ALL" | "ACTIVE" | "EXPIRING">("ALL");
 
   const onRefresh = async () => {
-    await Promise.all([refetchDept(), refetchMy()]);
+    await refetchMy();
   };
-  const isRefreshing = isRefetchingDept || isRefetchingMy;
+  const isRefreshing = isRefetchingMy;
 
-  // Contracts matching tab
   const contractsForTab = useMemo(() => {
-    if (activeTab === "MY_CONTRACTS") {
-      if (Array.isArray(myContracts) && myContracts.length > 0) return myContracts;
-      return departmentContracts?.filter((c) => c.userId === user?.id) || [];
-    } else {
-      return departmentContracts?.filter((c) => c.userId !== user?.id) || [];
-    }
-  }, [activeTab, myContracts, departmentContracts, user?.id]);
+    return Array.isArray(myContracts) ? myContracts : [];
+  }, [myContracts]);
 
   const filteredContracts = useMemo(() => {
     return contractsForTab.filter((c) => {
@@ -3439,55 +3424,16 @@ export function LeaderContractListScreen() {
             <View style={leaderContractStyles.headerTitleWrap}>
               <Text style={leaderContractStyles.headerTitle}>Hợp đồng</Text>
               <Text style={leaderContractStyles.headerSubtitle}>
-                Quản lý và cá nhân
+                Hợp đồng lao động của tôi
               </Text>
             </View>
-            {/* Leader chỉ có quyền xem hợp đồng phòng ban */}
+            {/* Leader chỉ xem hợp đồng của chính mình */}
           </View>
         </View>
       </View>
 
       {/* Main Curved White Body */}
       <View style={leaderContractStyles.bodyContainer}>
-        {/* Primary Segment Switcher: [ Của tôi | Tôi giao ] */}
-        <View style={leaderContractStyles.segmentContainer}>
-          <Pressable
-            style={[
-              leaderContractStyles.segmentBtn,
-              activeTab === "MY_CONTRACTS" && leaderContractStyles.segmentBtnActive,
-            ]}
-            onPress={() => setActiveTab("MY_CONTRACTS")}
-          >
-            <Text
-              style={[
-                leaderContractStyles.segmentText,
-                activeTab === "MY_CONTRACTS" &&
-                  leaderContractStyles.segmentTextActive,
-              ]}
-            >
-              Của tôi
-            </Text>
-          </Pressable>
-
-          <Pressable
-            style={[
-              leaderContractStyles.segmentBtn,
-              activeTab === "TEAM_CONTRACTS" &&
-                leaderContractStyles.segmentBtnActive,
-            ]}
-            onPress={() => setActiveTab("TEAM_CONTRACTS")}
-          >
-            <Text
-              style={[
-                leaderContractStyles.segmentText,
-                activeTab === "TEAM_CONTRACTS" &&
-                  leaderContractStyles.segmentTextActive,
-              ]}
-            >
-              Phòng ban
-            </Text>
-          </Pressable>
-        </View>
 
         {/* Filter Chips: [ Tất cả | Đang hiệu lực | Sắp hết hạn ] */}
         <View style={leaderContractStyles.filterWrapper}>
@@ -3554,9 +3500,7 @@ export function LeaderContractListScreen() {
         {/* Section Title Row: [ Danh sách hợp đồng | X hợp đồng ] */}
         <View style={leaderContractStyles.sectionHeaderRow}>
           <Text style={leaderContractStyles.sectionTitle}>
-            {activeTab === "MY_CONTRACTS"
-              ? "Danh sách hợp đồng"
-              : "Hợp đồng nhân sự"}
+            Danh sách hợp đồng
           </Text>
           <Text style={leaderContractStyles.sectionCountText}>
             {filteredContracts.length} hợp đồng
@@ -3585,9 +3529,7 @@ export function LeaderContractListScreen() {
                 Chưa có hợp đồng
               </Text>
               <Text style={leaderContractStyles.emptySubtitle}>
-                {activeTab === "TEAM_CONTRACTS"
-                  ? "Phòng ban hiện chưa có hợp đồng lao động nào."
-                  : "Bạn hiện chưa có hợp đồng lao động nào."}
+                Bạn hiện chưa có hợp đồng lao động nào.
               </Text>
             </View>
           ) : (
@@ -3634,14 +3576,6 @@ export function LeaderContractListScreen() {
                       <Text style={leaderContractStyles.cardCode}>
                         {contract.contractCode}
                       </Text>
-                      {activeTab === "TEAM_CONTRACTS" && (
-                        <Text
-                          style={leaderContractStyles.cardEmpName}
-                          numberOfLines={1}
-                        >
-                          Nhân sự: {empName}
-                        </Text>
-                      )}
                       <View
                         style={[
                           leaderContractStyles.statusPill,

@@ -296,8 +296,12 @@ export class ContractsService {
   }
 
   async findAll(actor: AuthenticatedUser, departmentId?: string) {
-    const visibleDepts = await this.scope.getVisibleDepartmentIds(actor);
     const canReadDept = this.has(actor, 'contract.read_department') || this.has(actor, 'contract.read_all');
+    if (!canReadDept) {
+      return this.findMine(actor);
+    }
+
+    const visibleDepts = await this.scope.getVisibleDepartmentIds(actor);
 
     if (visibleDepts === null) {
       // Global Admin
@@ -947,40 +951,20 @@ Hãy đọc hình ảnh hợp đồng được đính kèm, bóc tách các thô
     if (this.scope.isGlobalAdmin(actor)) return;
     if (this.has(actor, 'contract.read_all')) return;
 
-    const isLeader =
-      actor.roles?.includes('LEADER') ||
-      actor.scopes?.some((s) => s.role === 'LEADER') ||
-      this.has(actor, 'contract.read_department');
-
     const visibleDepts = await this.scope.getVisibleDepartmentIds(actor);
 
     // If visibleDepts is null (e.g. Global Accountant or unrestricted)
     if (visibleDepts === null) {
-      if (this.scope.isAccountant(actor) || isLeader) return;
+      if (this.scope.isAccountant(actor)) return;
     }
 
-    // Check if the employee belongs to any visible department of the actor
-    if (visibleDepts && visibleDepts.length > 0) {
+    // Check if the employee belongs to any visible department when actor has contract.read_department
+    if (this.has(actor, 'contract.read_department') && visibleDepts && visibleDepts.length > 0) {
       const member = await this.prisma.departmentMember.findFirst({
         where: { userId, departmentId: { in: visibleDepts }, leftAt: null },
       });
       if (member) return;
     }
-
-    // Direct database check: Is actor the leader of any active department where the employee is a member?
-    const ledDeptWithMember = await this.prisma.department.findFirst({
-      where: {
-        leaderUserId: actor.userId,
-        deletedAt: null,
-        members: {
-          some: {
-            userId,
-            leftAt: null,
-          },
-        },
-      },
-    });
-    if (ledDeptWithMember) return;
 
     if (this.has(actor, 'contract.read_department')) {
       try {

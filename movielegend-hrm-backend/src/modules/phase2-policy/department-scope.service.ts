@@ -142,6 +142,17 @@ export class DepartmentScopeService {
    * - Leader: ONLY array of led department IDs (never broad region or company)
    * - Employee: ONLY their primary department ID
    */
+  private async getDepartmentIdsByRegion(regionId: string): Promise<string[]> {
+    const departments = await this.prisma.department.findMany({
+      where: {
+        deletedAt: null,
+        branch: { regionId, deletedAt: null },
+      },
+      select: { id: true },
+    });
+    return departments.map((d) => d.id);
+  }
+
   async getVisibleDepartmentIds(actor: AuthenticatedUser): Promise<string[] | null> {
     if (this.isGlobalAdmin(actor)) return null;
     // Accountant scope handling:
@@ -150,21 +161,20 @@ export class DepartmentScopeService {
     if (this.isAccountant(actor)) {
       const explicitRegion = this.getRegionScope(actor);
       if (explicitRegion) {
-        const departments = await this.prisma.department.findMany({
-          where: {
-            deletedAt: null,
-            branch: { regionId: explicitRegion, deletedAt: null },
-          },
-          select: { id: true },
-        });
-        return departments.map((d) => d.id);
+        return this.getDepartmentIdsByRegion(explicitRegion);
       }
       return null;
     }
 
     const isHr = await this.isHrActorAsync(actor);
     if (isHr) {
-      return null; // HR quản lý nhân sự, hợp đồng, phòng ban toàn công ty
+      // Regional HR (scopeType: REGION) -> restricted to departments in that region;
+      // Global HR (e.g. Trịnh Mai Anh, scopeType: GLOBAL) -> unrestricted nationwide access (null).
+      const explicitRegion = this.getRegionScope(actor);
+      if (explicitRegion) {
+        return this.getDepartmentIdsByRegion(explicitRegion);
+      }
+      return null;
     }
 
     const isRegionalStaff = actor.roles.includes('ADMIN');
@@ -172,14 +182,7 @@ export class DepartmentScopeService {
     if (isRegionalStaff) {
       const regionId = await this.getActorRegionIdAsync(actor);
       if (regionId) {
-        const departments = await this.prisma.department.findMany({
-          where: {
-            deletedAt: null,
-            branch: { regionId, deletedAt: null },
-          },
-          select: { id: true },
-        });
-        return departments.map((d) => d.id);
+        return this.getDepartmentIdsByRegion(regionId);
       }
 
       // Unrestricted HR at national level (Head Office)
