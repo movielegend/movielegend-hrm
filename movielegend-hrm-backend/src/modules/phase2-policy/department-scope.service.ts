@@ -169,10 +169,20 @@ export class DepartmentScopeService {
     const isHr = await this.isHrActorAsync(actor);
     if (isHr) {
       // Regional HR (scopeType: REGION) -> restricted to departments in that region;
-      // Global HR (e.g. Trịnh Mai Anh, scopeType: GLOBAL) -> unrestricted nationwide access (null).
+      // Also auto-restrict HR members whose primary department belongs to MIEN_NAM,
+      // while Global/Head-Office HR (e.g. Trịnh Mai Anh at MIEN_BAC) keeps nationwide access (null).
       const explicitRegion = this.getRegionScope(actor);
       if (explicitRegion) {
         return this.getDepartmentIdsByRegion(explicitRegion);
+      }
+      const member = await this.prisma.departmentMember.findFirst({
+        where: { userId: actor.userId, leftAt: null },
+        orderBy: [{ isPrimary: 'desc' }, { joinedAt: 'desc' }],
+        include: { department: { select: { branch: { select: { region: { select: { id: true, code: true } } } } } } },
+      });
+      const region = member?.department?.branch?.region;
+      if (region && region.code === 'MIEN_NAM') {
+        return this.getDepartmentIdsByRegion(region.id);
       }
       return null;
     }
