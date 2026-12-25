@@ -227,11 +227,8 @@ export class AttendanceService {
             assignment = null;
           }
         } else {
-          // Tinh toan di muon
-          const shiftStartStr = assignment.shift.startTime; // e.g., "09:00:00"
-          const [sh, sm] = shiftStartStr.split(':').map(Number);
-          const shiftStartDateTime = new Date(workDate);
-          shiftStartDateTime.setHours(sh || 0, sm || 0, 0, 0);
+          // Tinh toan di muon theo múi giờ Asia/Ho_Chi_Minh
+          const shiftStartDateTime = this.shiftDateTime(workDate, assignment.shift.startTime);
 
           if (now > shiftStartDateTime) {
             lateMinutes = Math.floor((now.getTime() - shiftStartDateTime.getTime()) / 60000);
@@ -657,15 +654,8 @@ export class AttendanceService {
       let approvedOvertimeMinutes = 0;
       if (shift && now > record.checkInAt) {
         const workDate = record.workDate;
-        const [eh, em] = shift.endTime.split(':').map(Number);
-        const scheduledEnd = new Date(workDate);
-        scheduledEnd.setHours(eh, em, 0, 0);
-        const [sh2, sm2] = shift.startTime.split(':').map(Number);
-        const shiftStartForOt = new Date(workDate);
-        shiftStartForOt.setHours(sh2, sm2, 0, 0);
-        if (scheduledEnd <= shiftStartForOt) {
-          scheduledEnd.setDate(scheduledEnd.getDate() + 1);
-        }
+        const shiftStartForOt = this.shiftDateTime(workDate, shift.startTime);
+        const scheduledEnd = this.shiftEndDateTime(workDate, shift.startTime, shift.endTime);
 
         // Lấy tất cả OT request APPROVED của user trong ngày làm việc này
         const approvedOTs = await this.prisma.overtimeRequest.findMany({
@@ -1634,9 +1624,16 @@ export class AttendanceService {
         }
 
         if (isNextShift && nextAssignment.shift?.startTime) {
-          const [sh, sm] = nextAssignment.shift.startTime.split(':').map(Number);
-          const nextShiftStartTime = new Date(nextAssignment.workDate);
-          nextShiftStartTime.setHours(sh || 0, sm || 0, 0, 0);
+          // Không tự đóng ca hiện tại nếu ca hiện tại vẫn chưa kết thúc
+          const currentShift = record.shiftAssignment?.shift;
+          if (currentShift) {
+            const currentShiftEnd = this.shiftEndDateTime(record.workDate, currentShift.startTime, currentShift.endTime);
+            if (now <= currentShiftEnd) {
+              continue;
+            }
+          }
+
+          const nextShiftStartTime = this.shiftDateTime(nextAssignment.workDate, nextAssignment.shift.startTime);
 
           // 1h 30m = 90 minutes
           const timeUntilNextShift = (nextShiftStartTime.getTime() - now.getTime()) / 60000;
