@@ -81,6 +81,19 @@ export function hasUserRole(
   }
 }
 
+export function getUserRegionScopeId(user: AuthUser | null): string | null {
+  if (!user) return null;
+  const scope = user.scopes?.find(
+    (s: any) => s.scopeType === 'REGION' && s.scopeId
+  );
+  return scope?.scopeId ?? (user as any)?.regionId ?? null;
+}
+
+export function isRegionalHr(user: AuthUser | null): boolean {
+  if (!user || hasUserRole(user, 'ADMIN')) return false;
+  return hasUserRole(user, 'HR') && getUserRegionScopeId(user) !== null;
+}
+
 export function getRoleBaseRoute(user: AuthUser | null): RoleBaseRoute {
   if (!user) return '/employee';
   if (hasUserRole(user, 'ADMIN')) return '/admin';

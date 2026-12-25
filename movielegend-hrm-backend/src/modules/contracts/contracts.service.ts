@@ -1003,8 +1003,8 @@ Hãy đọc hình ảnh hợp đồng được đính kèm, bóc tách các thô
   }
 
   private async departmentUserIds(actor: AuthenticatedUser, departmentId?: string) {
-    if (departmentId) this.scope.assertDepartmentAccess(actor, departmentId);
-    const visible = departmentId ? [departmentId] : this.scope.visibleDepartmentIds(actor);
+    if (departmentId) await this.scope.assertDepartmentAccessAsync(actor, departmentId);
+    const visible = departmentId ? [departmentId] : await this.scope.getVisibleDepartmentIds(actor);
     const members = await this.prisma.departmentMember.findMany({ where: { departmentId: visible ? { in: visible } : undefined, leftAt: null }, select: { userId: true } });
     return members.map((member) => member.userId);
   }

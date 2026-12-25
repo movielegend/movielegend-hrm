@@ -39,6 +39,7 @@ import { useAppAlert } from "../../contexts/AlertContext";
 import { useEmployees } from "../../hooks/useEmployees";
 import { useDepartments } from "../../hooks/useDepartments";
 import { useRegions } from "../../api/regions.api";
+import { getUserRegionScopeId } from "../../utils/role-routing";
 import { useBranches } from "../../api/branches.api";
 import {
   useContractTemplates,
@@ -1741,8 +1742,11 @@ export function CreateContractScreen() {
     ? employeesQuery.data
     : employeesQuery.data?.items || employeesQuery.data?.data || [];
 
+  const userRegionScopeId = getUserRegionScopeId(user);
+  const isRegionScopedUser = Boolean(userRegionScopeId && !user?.roles?.includes('SUPER_ADMIN'));
+
   // Region, Branch & Department filter state
-  const [selectedRegionId, setSelectedRegionId] = useState<string>("ALL");
+  const [selectedRegionId, setSelectedRegionId] = useState<string>(isRegionScopedUser && userRegionScopeId ? userRegionScopeId : "ALL");
   const [selectedBranchId, setSelectedBranchId] = useState<string>("ALL");
   const [selectedDepartmentId, setSelectedDepartmentId] = useState<string>("ALL");
   const [isRegionSelectVisible, setRegionSelectVisible] = useState(false);
@@ -1759,11 +1763,15 @@ export function CreateContractScreen() {
     : departmentsQuery.data?.items || departmentsQuery.data?.data || [];
 
   const regionOptions: SelectOption[] = useMemo(() => {
+    if (isRegionScopedUser && userRegionScopeId) {
+      const ownRegion = regions.find((r: any) => r.id === userRegionScopeId);
+      return ownRegion ? [{ id: ownRegion.id, label: ownRegion.name }] : [];
+    }
     return [
       { id: "ALL", label: "Tất cả các Miền" },
       ...regions.map((r: any) => ({ id: r.id, label: r.name })),
     ];
-  }, [regions]);
+  }, [regions, isRegionScopedUser, userRegionScopeId]);
 
   const availableBranches = useMemo(() => {
     if (selectedRegionId === "ALL") return branches;
