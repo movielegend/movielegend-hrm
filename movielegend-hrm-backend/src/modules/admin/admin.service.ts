@@ -216,7 +216,17 @@ export class AdminService {
     return this.prisma.$transaction(async (tx) => {
       const [user, department, leaderRole, hrRole] = await Promise.all([
         tx.user.findUnique({ where: { id: dto.userId } }),
-        tx.department.findFirst({ where: { id: dto.departmentId, deletedAt: null, isActive: true } }),
+        tx.department.findFirst({
+          where: { id: dto.departmentId, deletedAt: null, isActive: true },
+          include: {
+            branch: {
+              select: {
+                regionId: true,
+                region: { select: { id: true, code: true } },
+              },
+            },
+          },
+        }),
         tx.role.findUnique({ where: { code: 'LEADER' } }),
         tx.role.findUnique({ where: { code: 'HR' } }),
       ]);
@@ -255,14 +265,29 @@ export class AdminService {
         update: {},
       });
 
-      // Tự động gán quyền HR cấp hệ thống nếu là Phòng Nhân sự
+      // Tự động gán quyền HR nếu là Phòng Nhân sự (Miền Bắc -> GLOBAL, vùng khác -> REGION)
+      const deptRegion = department.branch?.region;
+      const isNorthOrGlobal = !deptRegion || deptRegion.code === 'MIEN_BAC';
+      const targetHrScopeType = isNorthOrGlobal ? RoleScopeType.GLOBAL : RoleScopeType.REGION;
+      const targetHrScopeId = isNorthOrGlobal ? null : deptRegion.id;
+
       if (isHrDept && hrRole) {
         const existingHrRole = await tx.userRole.findFirst({
-          where: { userId: dto.userId, roleId: hrRole.id, scopeType: RoleScopeType.GLOBAL },
+          where: {
+            userId: dto.userId,
+            roleId: hrRole.id,
+            scopeType: targetHrScopeType,
+            scopeId: targetHrScopeId,
+          },
         });
         if (!existingHrRole) {
           await tx.userRole.create({
-            data: { userId: dto.userId, roleId: hrRole.id, scopeType: RoleScopeType.GLOBAL },
+            data: {
+              userId: dto.userId,
+              roleId: hrRole.id,
+              scopeType: targetHrScopeType,
+              scopeId: targetHrScopeId,
+            },
           });
         }
       }
@@ -329,7 +354,10 @@ export class AdminService {
               where: {
                 userId: department.leaderUserId,
                 roleId: hrRole.id,
-                scopeType: RoleScopeType.GLOBAL,
+                OR: [
+                  { scopeType: RoleScopeType.GLOBAL },
+                  ...(deptRegion ? [{ scopeType: RoleScopeType.REGION, scopeId: deptRegion.id }] : []),
+                ],
               },
             });
           }
@@ -387,7 +415,10 @@ export class AdminService {
     return this.prisma.$transaction(async (tx) => {
       const assignment = await tx.userRole.delete({ where: { id } });
       if (assignment.scopeId) {
-        const dept = await tx.department.findUnique({ where: { id: assignment.scopeId } });
+        const dept = await tx.department.findUnique({
+          where: { id: assignment.scopeId },
+          include: { branch: { select: { regionId: true } } },
+        });
         const isHrDept = 
           dept?.code?.toUpperCase() === 'HCNS' || 
           dept?.code?.toUpperCase() === 'HR' || 
@@ -402,7 +433,14 @@ export class AdminService {
           const hrRole = await tx.role.findUnique({ where: { code: 'HR' } });
           if (hrRole) {
             await tx.userRole.deleteMany({
-              where: { userId: assignment.userId, roleId: hrRole.id, scopeType: RoleScopeType.GLOBAL },
+              where: {
+                userId: assignment.userId,
+                roleId: hrRole.id,
+                OR: [
+                  { scopeType: RoleScopeType.GLOBAL },
+                  ...(dept?.branch?.regionId ? [{ scopeType: RoleScopeType.REGION, scopeId: dept.branch.regionId }] : []),
+                ],
+              },
             });
           }
         }
