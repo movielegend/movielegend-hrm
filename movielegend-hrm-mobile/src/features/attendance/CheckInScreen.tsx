@@ -15,6 +15,7 @@ import { useNetworkQuality } from '../../hooks/useNetworkQuality';
 import { useAuth } from '../../providers/AuthProvider';
 import { useCurrentAttendance } from '../../hooks/useAttendance';
 import { AttendanceCheckpointView } from './components/AttendanceCheckpointView';
+import { businessDateToday, toIsoDate } from '../../utils/date-time';
 
 export function CheckInScreen() {
   const router = useRouter();
@@ -25,9 +26,9 @@ export function CheckInScreen() {
 
   const isPreviousDayForgottenShift = useMemo(() => {
     if (currentAttendance?.state !== 'CHECKED_IN' || !currentAttendance?.attendance) return false;
-    const todayStr = new Date().toISOString().substring(0, 10);
+    const todayStr = businessDateToday();
     const workDateStr = currentAttendance.attendance.workDate
-      ? new Date(currentAttendance.attendance.workDate).toISOString().substring(0, 10)
+      ? toIsoDate(currentAttendance.attendance.workDate)
       : null;
     return Boolean(workDateStr && workDateStr < todayStr);
   }, [currentAttendance]);
@@ -45,9 +46,9 @@ export function CheckInScreen() {
   const { qualityInfo, isChecking: isPingChecking, measurePing } = useNetworkQuality();
   const [isWeakNetworkModalVisible, setWeakNetworkModalVisible] = useState(false);
 
-  const todayStr = new Date().toISOString().substring(0, 10);
+  const todayStr = businessDateToday();
   const todayShift = schedule?.find(
-    (s) => new Date(s.workDate).toISOString().substring(0, 10) === todayStr
+    (s) => toIsoDate(s.workDate) === todayStr
   );
 
   const [location, setLocation] = useState<Location.LocationObject | null>(null);
@@ -127,7 +128,7 @@ export function CheckInScreen() {
         latitude: location.coords.latitude,
         longitude: location.coords.longitude,
         photoBase64: base64Data,
-        workDate: new Date().toISOString().substring(0, 10),
+        workDate: businessDateToday(),
       });
 
       void queryClient.invalidateQueries({ queryKey: queryKeys.attendanceCurrent() });
@@ -163,10 +164,10 @@ export function CheckInScreen() {
       if (isTimeout) {
         try {
           const history = await getAttendanceHistory({ limit: 1 });
-          const today = new Date().toISOString().substring(0, 10);
+          const today = businessDateToday();
           const records = history.items ?? (history as any).data ?? [];
           const hasTodayCheckin = records.some(
-            (r: any) => new Date(r.workDate).toISOString().substring(0, 10) === today && !!r.checkInAt
+            (r: any) => toIsoDate(r.workDate) === today && !!r.checkInAt
           );
           if (hasTodayCheckin) return;
         } catch {

@@ -132,10 +132,9 @@ export class AttendanceService {
     );
 
     // Ngày công xác định theo ngày check-in thực tế (Asia/Ho_Chi_Minh). Qua 0h thuộc ngày hôm sau.
+    // Luôn dùng ngày giờ VN từ server để tránh client gửi lệch ngày UTC (00:00–06:59 sáng VN bị thành hôm qua).
     const todayVnStr = this.businessTime.businessDateString(now);
-    const workDate = isLiveDepartment
-      ? this.businessTime.startOfBusinessDate(todayVnStr)
-      : this.businessTime.startOfBusinessDate(dto.workDate || todayVnStr);
+    const workDate = this.businessTime.startOfBusinessDate(todayVnStr);
 
     let isUnplannedOt = false;
     let lateMinutes = 0;
