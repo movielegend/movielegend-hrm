@@ -3211,9 +3211,11 @@ model ChatGroup {
   id           String        @id @default(uuid()) @db.Uuid
   departmentId String?       @unique @db.Uuid
   taskId       String?       @unique @db.Uuid
-  name         String?
-  avatarUrl    String?
-  type         ChatGroupType @default(CUSTOM)
+  name          String?
+  avatarUrl     String?
+  themeKey      String?
+  backgroundUrl String?
+  type          ChatGroupType @default(CUSTOM)
   isArchived   Boolean       @default(false)
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt

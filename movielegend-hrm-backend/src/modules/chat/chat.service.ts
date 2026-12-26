@@ -1198,7 +1198,12 @@ export class ChatService {
 
   async updateGroup(
     groupId: string,
-    body: { name?: string; avatarUrl?: string | null },
+    body: {
+      name?: string;
+      avatarUrl?: string | null;
+      themeKey?: string | null;
+      backgroundUrl?: string | null;
+    },
     actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser,
   ) {
     const group = await this.prisma.chatGroup.findUnique({
@@ -1208,7 +1213,7 @@ export class ChatService {
     if (!group) throw new NotFoundException('Chat group not found');
     const hasAccess = await this.checkGroupAccess(group, actor);
     if (!hasAccess) throw new ForbiddenException('Bạn không có quyền chỉnh sửa nhóm này');
-    if (group.type === 'DIRECT') {
+    if (group.type === 'DIRECT' && (body.name !== undefined || body.avatarUrl !== undefined)) {
       throw new ForbiddenException('Không thể đổi tên đoạn chat 1-1');
     }
 
@@ -1217,6 +1222,8 @@ export class ChatService {
       data: {
         ...(body.name !== undefined && body.name.trim() ? { name: body.name.trim() } : {}),
         ...(body.avatarUrl !== undefined ? { avatarUrl: body.avatarUrl } : {}),
+        ...(body.themeKey !== undefined ? { themeKey: body.themeKey } : {}),
+        ...(body.backgroundUrl !== undefined ? { backgroundUrl: body.backgroundUrl } : {}),
       },
     });
 
@@ -1317,12 +1324,17 @@ export class ChatService {
     const items = messages.filter((m) => {
       const ft = String(m.fileType || '').toUpperCase();
       const url = String(m.fileUrl || '').toLowerCase();
+      const content = String(m.content || '');
+      const isSticker =
+        content.startsWith('GIPHY_STICKER:') ||
+        content.startsWith('LOTTIE_STICKER:') ||
+        content.startsWith('STATIC_STICKER:');
       const isImg =
         ft === 'IMAGE' ||
         ft === 'IMAGE_ALBUM' ||
         ft.startsWith('IMAGE/') ||
         /\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(url);
-      const hasHttp = Boolean(m.content && /https?:\/\/\S+/i.test(m.content));
+      const hasHttp = !isSticker && /https?:\/\/\S+/i.test(content);
       if (type === 'IMAGE') return isImg && Boolean(m.fileUrl);
       if (type === 'FILE') return Boolean(m.fileUrl) && !isImg;
       if (type === 'LINK') return hasHttp;

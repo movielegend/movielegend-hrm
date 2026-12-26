@@ -168,11 +168,17 @@ export class ChatController {
     return this.birthdayService.checkAndSendBirthdayAnnouncements(date);
   }
 
-  @ApiOperation({ summary: 'Cập nhật tên hoặc ảnh đại diện nhóm chat' })
+  @ApiOperation({ summary: 'Cập nhật tên, ảnh đại diện hoặc chủ đề nhóm chat' })
   @Patch('groups/:groupId')
   updateGroup(
     @Param('groupId') groupId: string,
-    @Body() body: { name?: string; avatarUrl?: string | null },
+    @Body()
+    body: {
+      name?: string;
+      avatarUrl?: string | null;
+      themeKey?: string | null;
+      backgroundUrl?: string | null;
+    },
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.chatService.updateGroup(groupId, body, user);
