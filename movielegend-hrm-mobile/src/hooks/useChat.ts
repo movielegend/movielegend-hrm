@@ -419,7 +419,12 @@ export function usePinnedMessages(groupId: string, enabled = true) {
 export function useUpdateChatGroup(groupId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: { name?: string; avatarUrl?: string | null }) => updateChatGroupApi(groupId, body),
+    mutationFn: (body: {
+      name?: string;
+      avatarUrl?: string | null;
+      themeKey?: string | null;
+      backgroundUrl?: string | null;
+    }) => updateChatGroupApi(groupId, body),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: chatKeys.groups() });
       void queryClient.invalidateQueries({ queryKey: chatKeys.allGroups() });

@@ -15,6 +15,7 @@ import {
   TextInput,
   View,
   Image,
+  ImageBackground,
   TouchableOpacity,
   ActivityIndicator,
   Modal,
@@ -23,9 +24,11 @@ import {
   RefreshControl,
   StatusBar,
   Dimensions,
+  Linking,
 } from 'react-native';
 import { useSafeAreaInsets, SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
 import { requestMediaLibraryPermissionWithFallback } from '../../utils/mediaPermissions';
 import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
 import * as SecureStore from 'expo-secure-store';
@@ -57,6 +60,8 @@ import { ChatWatermark } from '../../components/ChatWatermark';
 import { SafeAudio, isAudioAvailable } from '../../utils/safe-audio';
 import { VoiceMessageBubble } from './VoiceMessageBubble';
 import { useBatchPresence } from '../presence/usePresence';
+import { LinearGradient } from 'expo-linear-gradient';
+import { getChatTheme } from './chat-themes';
 
 // ── Helpers ──
 
@@ -1255,6 +1260,14 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
   const myList = Array.isArray(myGroups.data) ? myGroups.data : [];
   const allList = Array.isArray(allGroups.data) ? allGroups.data : [];
   const currentGroup = myList.find((g: any) => g.id === groupId) || allList.find((g: any) => g.id === groupId);
+  const roomTheme = useMemo(
+    () => getChatTheme((currentGroup as any)?.themeKey),
+    [(currentGroup as any)?.themeKey],
+  );
+  const roomBackgroundUrl = useMemo(() => {
+    const raw = (currentGroup as any)?.backgroundUrl;
+    return raw ? resolveImageUrl(raw) : null;
+  }, [(currentGroup as any)?.backgroundUrl]);
 
   const otherUserId = useMemo(() => {
     const cg = currentGroup as any;
@@ -1723,7 +1736,45 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
   }
 
   const [selectedImages, setSelectedImages] = useState<string[]>([]);
+  const [selectedFile, setSelectedFile] = useState<{
+    uri: string;
+    name: string;
+    mimeType: string;
+    size?: number;
+  } | null>(null);
   const [viewingAlbum, setViewingAlbum] = useState<string[] | null>(null);
+
+  async function pickDocument() {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: '*/*',
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      const asset = result.assets[0];
+      if (asset.size && asset.size > 50 * 1024 * 1024) {
+        Toast.show({
+          type: 'error',
+          text1: 'File quá lớn',
+          text2: 'Dung lượng tệp tối đa là 50MB.',
+        });
+        return;
+      }
+      setSelectedFile({
+        uri: asset.uri,
+        name: asset.name || `file-${Date.now()}`,
+        mimeType: asset.mimeType || 'application/octet-stream',
+        size: asset.size,
+      });
+    } catch {
+      Toast.show({
+        type: 'error',
+        text1: 'Không thể chọn tệp',
+        text2: 'Vui lòng thử lại.',
+      });
+    }
+  }
 
   async function pickImage() {
     const hasPermission = await requestMediaLibraryPermissionWithFallback();
@@ -1822,17 +1873,47 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
 
   async function handleSend() {
     if (isUploading) return;
-    if (!text.trim() && selectedImages.length === 0) return;
+    if (!text.trim() && selectedImages.length === 0 && !selectedFile) return;
     const content = text.trim();
     const currentMentions = [...mentions];
     setText('');
     setMentions([]);
     const currentImages = [...selectedImages];
     setSelectedImages([]);
+    const currentFile = selectedFile;
+    setSelectedFile(null);
     const currentReplyTo = replyingMessage;
     setReplyingMessage(null);
 
-    if (currentImages.length > 0) {
+    if (currentFile) {
+      setIsUploading(true);
+      try {
+        const uploaded = await uploadFile({
+          uri: currentFile.uri,
+          name: currentFile.name,
+          mimeType: currentFile.mimeType || 'application/octet-stream',
+          purpose: 'TASK_ATTACHMENT',
+        });
+        await sendMessage.mutateAsync({
+          content: content || undefined,
+          fileUrl: uploaded.fileUrl,
+          fileType: 'FILE',
+          fileName: currentFile.name,
+          mentions: currentMentions.length > 0 ? currentMentions : undefined,
+          replyToId: currentReplyTo?.id,
+          replyTo: currentReplyTo,
+        });
+      } catch (error) {
+        const normalized = normalizeApiError(error);
+        Toast.show({
+          type: 'error',
+          text1: 'Lỗi gửi tệp',
+          text2: normalized.message || 'Không thể gửi tệp đính kèm, vui lòng thử lại.',
+        });
+      } finally {
+        setIsUploading(false);
+      }
+    } else if (currentImages.length > 0) {
       setIsUploading(true);
       try {
         const uploadResults = await Promise.all(
@@ -1893,11 +1974,35 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
         keyboardVerticalOffset={0}
       >
         <View style={styles.chatContainer}>
+          {/* Nền chủ đề / ảnh nền đoạn chat */}
+          {roomBackgroundUrl ? (
+            <ImageBackground
+              source={{ uri: roomBackgroundUrl }}
+              style={StyleSheet.absoluteFill}
+              resizeMode="cover"
+            >
+              <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(255, 255, 255, 0.25)' }]} />
+            </ImageBackground>
+          ) : roomTheme.key !== 'default' ? (
+            <LinearGradient
+              colors={roomTheme.gradientColors}
+              style={StyleSheet.absoluteFill}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+            />
+          ) : null}
+
           {/* Watermark in chìm họ tên người dùng đặt ở lớp nền dưới cùng */}
           <ChatWatermark />
 
           {/* Header */}
-          <View style={[adminChatStyles.roomHeaderWrap, { paddingTop: Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20) + 6 }]}>
+          <View
+            style={[
+              adminChatStyles.roomHeaderWrap,
+              { paddingTop: Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20) + 6 },
+              roomTheme.key !== 'default' && { backgroundColor: roomTheme.accentColor },
+            ]}
+          >
             <TouchableOpacity onPress={() => router.back()} style={adminChatStyles.roomBackBtn} hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}>
               <MaterialCommunityIcons name="chevron-left" size={28} color="#FFFFFF" />
             </TouchableOpacity>
@@ -2012,6 +2117,8 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
             groupName={(decodeURIComponent(groupName || '') || currentGroup?.name || 'Nhóm chat').replace('NV000001', 'Admin')}
             groupType={currentGroup?.type}
             groupAvatarUrl={(currentGroup as any)?.avatarUrl}
+            groupThemeKey={(currentGroup as any)?.themeKey}
+            groupBackgroundUrl={(currentGroup as any)?.backgroundUrl}
             members={availableMembers}
             messages={sortedMessages}
           />
@@ -2126,7 +2233,7 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
                       )}
                   <View style={[
                     styles.messageBubble,
-                    isMine ? styles.messageBubbleMine : styles.messageBubbleOther,
+                    isMine ? [styles.messageBubbleMine, { backgroundColor: roomTheme.myBubbleColor }] : styles.messageBubbleOther,
                     !!msg.replyTo && styles.messageBubbleWithReply,
                     msg.id === highlightedMessageId && (isMine ? styles.messageBubbleHighlightedMine : styles.messageBubbleHighlightedOther),
                     msg.fileUrl && msg.fileType === 'IMAGE' && !msg.content ? styles.messageBubbleImageOnly : {},
@@ -2314,6 +2421,52 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
                         isMine={isMine}
                       />
                     )}
+                    {msg.fileUrl &&
+                      msg.fileType !== 'IMAGE' &&
+                      msg.fileType !== 'IMAGE_ALBUM' &&
+                      msg.fileType !== 'AUDIO' && (
+                        <Pressable
+                          style={styles.fileAttachmentCard}
+                          onPress={() => {
+                            const url = resolveImageUrl(msg.fileUrl);
+                            if (url) void Linking.openURL(url);
+                          }}
+                        >
+                          <View
+                            style={[
+                              styles.fileAttachmentIconBox,
+                              isMine
+                                ? { backgroundColor: 'rgba(255,255,255,0.18)' }
+                                : { backgroundColor: '#EFF6FF' },
+                            ]}
+                          >
+                            <MaterialCommunityIcons
+                              name="file-document-outline"
+                              size={22}
+                              color={isMine ? '#FFFFFF' : '#2563EB'}
+                            />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text
+                              style={[
+                                styles.fileAttachmentName,
+                                isMine && { color: '#FFFFFF' },
+                              ]}
+                              numberOfLines={2}
+                            >
+                              {msg.fileName || 'Tệp đính kèm'}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.fileAttachmentSub,
+                                isMine && { color: 'rgba(255,255,255,0.75)' },
+                              ]}
+                            >
+                              Nhấn để mở / tải xuống
+                            </Text>
+                          </View>
+                        </Pressable>
+                      )}
                     {!!msg.content && !msg.content.startsWith('LOTTIE_STICKER:') && !msg.content.startsWith('STATIC_STICKER:') && !msg.content.startsWith('GIPHY_STICKER:') && msg.fileType !== 'AUDIO' && (
                       <Text style={[
                         styles.messageText,
@@ -2525,6 +2678,50 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
             </View>
           )}
 
+          {/* Selected Document Preview Bar Above Input */}
+          {selectedFile && (
+            <View
+              style={{
+                backgroundColor: '#F9FAFB',
+                paddingHorizontal: 16,
+                paddingVertical: 8,
+                borderTopWidth: 1,
+                borderTopColor: '#E5E7EB',
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+              }}
+            >
+              <View
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 10,
+                  backgroundColor: '#EFF6FF',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <MaterialCommunityIcons name="file-document-outline" size={20} color="#2563EB" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 13.5, fontWeight: '600', color: '#0F172A' }} numberOfLines={1}>
+                  {selectedFile.name}
+                </Text>
+                {selectedFile.size ? (
+                  <Text style={{ fontSize: 11.5, color: '#64748B' }}>
+                    {selectedFile.size >= 1024 * 1024
+                      ? `${(selectedFile.size / (1024 * 1024)).toFixed(1)} MB`
+                      : `${Math.max(1, Math.round(selectedFile.size / 1024))} KB`}
+                  </Text>
+                ) : null}
+              </View>
+              <Pressable onPress={() => setSelectedFile(null)} hitSlop={8}>
+                <MaterialCommunityIcons name="close-circle" size={20} color="#94A3B8" />
+              </Pressable>
+            </View>
+          )}
+
           {/* Input */}
           <Animated.View style={[styles.chatInputRow, { paddingBottom: inputBottomPadding }]}>
             {isRecording ? (
@@ -2567,6 +2764,9 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
                 <Pressable onPress={pickImage} style={styles.attachBtn}>
                   <MaterialCommunityIcons name="image-outline" size={24} color="#64748B" />
                 </Pressable>
+                <Pressable onPress={() => void pickDocument()} style={styles.attachBtn}>
+                  <MaterialCommunityIcons name="paperclip" size={22} color="#64748B" />
+                </Pressable>
                 <View style={{ flex: 1 }}>
                   <TextInput
                     style={styles.chatInput}
@@ -2581,8 +2781,8 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
                   />
                 </View>
 
-                {/* If user entered text or selected image -> Show Send Button; Otherwise show Mic Button */}
-                {text.trim().length > 0 || selectedImages.length > 0 ? (
+                {/* If user entered text or selected image/file -> Show Send Button; Otherwise show Mic Button */}
+                {text.trim().length > 0 || selectedImages.length > 0 || Boolean(selectedFile) ? (
                   <Pressable
                     style={[
                       styles.chatSendBtn,
@@ -4059,6 +4259,31 @@ const styles = StyleSheet.create({
   messageBubbleMine: {
     backgroundColor: '#102739',
     borderBottomRightRadius: 4,
+  },
+  fileAttachmentCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+    minWidth: 190,
+  },
+  fileAttachmentIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fileAttachmentName: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: '#0F172A',
+  },
+  fileAttachmentSub: {
+    fontSize: 11.5,
+    color: '#64748B',
+    marginTop: 2,
   },
   messageBubbleOther: {
     backgroundColor: '#FFFFFF',

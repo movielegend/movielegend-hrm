@@ -20,11 +20,11 @@ export interface SeasonalThemeConfig {
  * Can later be overridden by backend SystemSetting (/system-settings/seasonal-theme).
  */
 export const DEFAULT_SEASONAL_CONFIG: SeasonalThemeConfig = {
-  theme: 'noel',
-  enabled: true,
+  theme: 'none',
+  enabled: false,
   startAt: '2026-12-20T00:00:00+07:00',
   endAt: '2026-12-27T23:59:59+07:00',
-  snowfall: true,
+  snowfall: false,
   greeting: 'Giáng sinh an lành',
   greetingStartAt: '2026-12-25T03:00:00+07:00',
   greetingEndAt: '2026-12-27T23:59:59+07:00',

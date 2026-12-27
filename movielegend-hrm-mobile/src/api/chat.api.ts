@@ -172,7 +172,15 @@ export async function deleteConversationApi(groupId: string) {
   }
 }
 
-export async function updateChatGroupApi(groupId: string, body: { name?: string; avatarUrl?: string | null }) {
+export async function updateChatGroupApi(
+  groupId: string,
+  body: {
+    name?: string;
+    avatarUrl?: string | null;
+    themeKey?: string | null;
+    backgroundUrl?: string | null;
+  },
+) {
   const response = await apiClient.patch<ApiResponse<ChatGroup>>(`/chat/groups/${groupId}`, body);
   return unwrapData(response);
 }
