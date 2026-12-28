@@ -13,11 +13,11 @@ export const CHAT_THEME_PRESETS: ChatThemePreset[] = [
   {
     key: 'default',
     label: 'Mặc định',
-    gradientColors: ['#F1F5F9', '#F8FAFC'],
-    previewColor: '#E2E8F0',
-    myBubbleColor: '#102739',
+    gradientColors: ['#FFFFFF', '#FFFFFF'],
+    previewColor: '#0084FF',
+    myBubbleColor: '#0084FF',
     myBubbleTextColor: '#FFFFFF',
-    accentColor: '#102739',
+    accentColor: '#0084FF',
   },
   {
     key: 'messenger_blue',

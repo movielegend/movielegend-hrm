@@ -24,6 +24,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { assertSocketUrl } from '../../constants/env';
 import { uploadFile } from '../../api/uploads.api';
+import { resolveFileUrl } from '../../utils/url';
 import { EmptyState } from '../../components/EmptyState';
 import { PageHeader } from '../../components/PageHeader';
 import { PrimaryButton } from '../../components/Buttons';
@@ -32,6 +33,7 @@ import { FacebookPhotoGrid, type FacebookGridLayoutType } from './components/Fac
 import { Screen } from '../../components/Screen';
 import { StatusBadge } from '../../components/StatusBadge';
 import { useAuth } from '../../providers/AuthProvider';
+import { useEmployees } from '../../hooks/useEmployees';
 import { colors } from '../../theme/colors';
 import { spacing } from '../../theme/spacing';
 import { normalizeApiError } from '../../utils/api-error';
@@ -118,6 +120,36 @@ function getUserDisplayName(user: any): string {
 
 function getInitials(name: string): string {
   return name.split(' ').filter(Boolean).slice(-2).map(w => w[0]).join('').toUpperCase();
+}
+
+function NewsfeedAuthorAvatar({
+  author,
+  displayName,
+  size = 40,
+  containerStyle,
+  textStyle,
+}: {
+  author?: any;
+  displayName: string;
+  size?: number;
+  containerStyle?: any;
+  textStyle?: any;
+}) {
+  const rawUrl = author?.profile?.avatarUrl || author?.avatarUrl;
+  const resolvedUrl = rawUrl ? resolveFileUrl(rawUrl) : null;
+  if (resolvedUrl) {
+    return (
+      <Image
+        source={{ uri: resolvedUrl }}
+        style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: '#E2E8F0' }}
+      />
+    );
+  }
+  return (
+    <View style={containerStyle}>
+      <Text style={textStyle}>{getInitials(displayName)}</Text>
+    </View>
+  );
 }
 
 function extractPostLayout(post?: NewsfeedPostDto | null): FacebookGridLayoutType {
@@ -299,9 +331,13 @@ export function NewsfeedListScreen({
                   >
                     {/* Author row */}
                     <View style={styles.authorRow}>
-                      <View style={newsStyles.avatarCircle}>
-                        <Text style={newsStyles.avatarText}>{initials}</Text>
-                      </View>
+                      <NewsfeedAuthorAvatar
+                        author={post.author}
+                        displayName={authorName}
+                        size={40}
+                        containerStyle={newsStyles.avatarCircle}
+                        textStyle={newsStyles.avatarText}
+                      />
                       <View style={styles.authorInfo}>
                         <Text style={styles.authorName}>{authorName}</Text>
                         <Text style={styles.postTime}>{timeAgo(post.createdAt)}</Text>
@@ -441,6 +477,12 @@ export function NewsfeedDetailScreen({ postId, canModerate = false }: { postId: 
   const [commentText, setCommentText] = useState('');
   const [replyingTo, setReplyingTo] = useState<{ id: string; authorName: string } | null>(null);
   const [reactionPickerCommentId, setReactionPickerCommentId] = useState<string | null>(null);
+  const [showMentions, setShowMentions] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState('');
+  const [mentionedUsers, setMentionedUsers] = useState<Array<{ id: string; name: string }>>([]);
+  const [mentionAllSelected, setMentionAllSelected] = useState(false);
+  const [mentionDeptSelected, setMentionDeptSelected] = useState(false);
+  const employeesQuery = useEmployees({ limit: 200 });
   const commentInputRef = useRef<TextInput>(null);
   const insets = useSafeAreaInsets();
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
@@ -483,6 +525,131 @@ export function NewsfeedDetailScreen({ postId, canModerate = false }: { postId: 
   }
 
   const post = postQuery.data;
+
+  const mentionCandidates = useMemo(() => {
+    const rawEmployees = Array.isArray(employeesQuery.data)
+      ? employeesQuery.data
+      : employeesQuery.data?.items ?? [];
+
+    const roles = (user?.roles ?? []).map((r: string) => String(r).toUpperCase());
+    const isAdminOrHr = roles.some((r) => r.includes('ADMIN') || r === 'HR' || r.includes('HR'));
+    const isLeader = roles.some((r) => r.includes('LEADER'));
+    const myDeptId = (user as any)?.department?.id ?? (user as any)?.departmentId;
+
+    const participantIds = new Set<string>();
+    if (post?.authorId) participantIds.add(post.authorId);
+    const postComments = (post?.comments as any[]) ?? [];
+    postComments.forEach((c: any) => {
+      if (c?.authorId) participantIds.add(c.authorId);
+      (c?.replies ?? []).forEach((r: any) => {
+        if (r?.authorId) participantIds.add(r.authorId);
+      });
+    });
+
+    const specialItems: Array<{
+      id: string;
+      fullName: string;
+      subtitle: string;
+      isAll?: boolean;
+      isDept?: boolean;
+      avatarUrl?: string | null;
+    }> = [];
+
+    if (isAdminOrHr) {
+      specialItems.push({
+        id: '__ALL__',
+        fullName: 'Mọi người',
+        subtitle: 'Thông báo đến toàn bộ công ty',
+        isAll: true,
+      });
+    } else if (isLeader) {
+      specialItems.push({
+        id: '__DEPT__',
+        fullName: 'Phòng ban của tôi',
+        subtitle: 'Thông báo đến nhân viên bạn quản lý',
+        isDept: true,
+      });
+    }
+
+    const mappedEmployees = rawEmployees
+      .filter((e: any) => e?.id && e.id !== user?.id)
+      .map((e: any) => {
+        const fullName = e.profile?.fullName || e.fullName || e.userCode || 'Nhân viên';
+        const deptId = e.departmentId || e.primaryDepartment?.id || e.department?.id;
+        const deptName = e.primaryDepartment?.name || e.department?.name || e.userCode || '';
+        const priority =
+          (participantIds.has(e.id) ? 2 : 0) + (myDeptId && deptId === myDeptId ? 1 : 0);
+        return {
+          id: e.id,
+          fullName,
+          subtitle: deptName,
+          avatarUrl: e.profile?.avatarUrl || e.avatarUrl || null,
+          priority,
+        };
+      })
+      .sort((a: any, b: any) => b.priority - a.priority);
+
+    const normalize = (s: string) =>
+      s
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'D')
+        .toLowerCase();
+
+    const q = normalize(mentionQuery.trim());
+    return [...specialItems, ...mappedEmployees].filter((item) => {
+      if (!q) return true;
+      return normalize(item.fullName).includes(q) || normalize(item.subtitle || '').includes(q);
+    });
+  }, [employeesQuery.data, mentionQuery, post, user]);
+
+  function handleCommentTextChange(val: string) {
+    setCommentText(val);
+    const match = val.match(/(?:^|\s)@([^\s@]*)$/);
+    if (match) {
+      setShowMentions(true);
+      setMentionQuery(match[1] ?? '');
+    } else {
+      setShowMentions(false);
+    }
+  }
+
+  function handleSelectCommentMention(item: any) {
+    const match = commentText.match(/(^|\s)@[^\s@]*$/);
+    const prefix = match ? commentText.slice(0, commentText.length - match[0].length) + match[1] : commentText;
+    const tagText = `@${item.fullName}`;
+    setCommentText(`${prefix}${tagText} `);
+    setShowMentions(false);
+
+    if (item.isAll) {
+      setMentionAllSelected(true);
+    } else if (item.isDept) {
+      setMentionDeptSelected(true);
+    } else {
+      setMentionedUsers((prev) =>
+        prev.some((u) => u.id === item.id) ? prev : [...prev, { id: item.id, name: item.fullName }],
+      );
+    }
+    setTimeout(() => commentInputRef.current?.focus(), 50);
+  }
+
+  function renderCommentTextWithMentions(content: string) {
+    const parts = content.split(/(@(?:Mọi người|Phòng ban của tôi|[A-ZÀ-ỸĐ][^\s@]*(?:\s+[A-ZÀ-ỸĐ][^\s@]*){0,3}))/g);
+    return (
+      <Text style={styles.commentContent}>
+        {parts.map((part, idx) =>
+          part.startsWith('@') && part.length > 1 ? (
+            <Text key={idx} style={styles.commentMentionText}>
+              {part}
+            </Text>
+          ) : (
+            <Text key={idx}>{part}</Text>
+          ),
+        )}
+      </Text>
+    );
+  }
 
   if (postQuery.isLoading) {
     return (
@@ -560,14 +727,28 @@ export function NewsfeedDetailScreen({ postId, canModerate = false }: { postId: 
   }
 
   async function handleComment() {
-    if (!commentText.trim()) return;
+    const trimmed = commentText.trim();
+    if (!trimmed) return;
+    const activeMentionIds = mentionedUsers
+      .filter((u) => trimmed.includes(`@${u.name}`))
+      .map((u) => u.id);
+    const sendMentionAll = mentionAllSelected && trimmed.includes('@Mọi người');
+    const sendMentionDept = mentionDeptSelected && trimmed.includes('@Phòng ban của tôi');
+
     try {
       await addComment.mutateAsync({
         postId,
-        content: commentText.trim(),
+        content: trimmed,
         parentId: replyingTo?.id,
+        mentions: activeMentionIds.length > 0 ? activeMentionIds : undefined,
+        mentionAll: sendMentionAll || undefined,
+        mentionDepartment: sendMentionDept || undefined,
       });
       setCommentText('');
+      setMentionedUsers([]);
+      setMentionAllSelected(false);
+      setMentionDeptSelected(false);
+      setShowMentions(false);
       setReplyingTo(null);
       postQuery.refetch();
     } catch (error) {
@@ -625,9 +806,13 @@ export function NewsfeedDetailScreen({ postId, canModerate = false }: { postId: 
           >
           <View style={styles.postCard}>
             <View style={styles.authorRow}>
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>{getInitials(authorName)}</Text>
-              </View>
+              <NewsfeedAuthorAvatar
+                author={post.author}
+                displayName={authorName}
+                size={42}
+                containerStyle={styles.avatar}
+                textStyle={styles.avatarText}
+              />
               <View style={styles.authorInfo}>
                 <Text style={styles.authorName}>{authorName}</Text>
                 <Text style={styles.postTime}>{timeAgo(post.createdAt)}</Text>
@@ -688,13 +873,17 @@ export function NewsfeedDetailScreen({ postId, canModerate = false }: { postId: 
                 <View key={c.id} style={styles.commentThread}>
                   {/* Parent comment */}
                   <View style={styles.commentCard}>
-                    <View style={styles.commentAvatar}>
-                      <Text style={styles.commentAvatarText}>{getInitials(cName)}</Text>
-                    </View>
+                    <NewsfeedAuthorAvatar
+                      author={c.author}
+                      displayName={cName}
+                      size={36}
+                      containerStyle={styles.commentAvatar}
+                      textStyle={styles.commentAvatarText}
+                    />
                     <View style={styles.commentBody}>
                       <View style={[styles.commentBubble, summary.total > 0 && styles.commentBubbleWithReactions]}>
                         <Text style={styles.commentAuthor}>{cName}</Text>
-                        <Text style={styles.commentContent}>{c.content}</Text>
+                        {renderCommentTextWithMentions(c.content)}
                         {summary.total > 0 && (
                           <TouchableOpacity
                             style={styles.commentReactionBadge}
@@ -740,13 +929,17 @@ export function NewsfeedDetailScreen({ postId, canModerate = false }: { postId: 
 
                         return (
                           <View key={reply.id} style={styles.replyCard}>
-                            <View style={styles.replyAvatar}>
-                              <Text style={styles.replyAvatarText}>{getInitials(replyName)}</Text>
-                            </View>
+                            <NewsfeedAuthorAvatar
+                              author={reply.author}
+                              displayName={replyName}
+                              size={28}
+                              containerStyle={styles.replyAvatar}
+                              textStyle={styles.replyAvatarText}
+                            />
                             <View style={styles.replyBody}>
                               <View style={[styles.replyBubble, replySummary.total > 0 && styles.commentBubbleWithReactions]}>
                                 <Text style={styles.commentAuthor}>{replyName}</Text>
-                                <Text style={styles.commentContent}>{reply.content}</Text>
+                                {renderCommentTextWithMentions(reply.content)}
                                 {replySummary.total > 0 && (
                                   <TouchableOpacity
                                     style={styles.commentReactionBadge}
@@ -818,14 +1011,62 @@ export function NewsfeedDetailScreen({ postId, canModerate = false }: { postId: 
               </TouchableOpacity>
             </View>
           )}
+          {showMentions && mentionCandidates.length > 0 && (
+            <View style={styles.mentionPopupBox}>
+              <ScrollView
+                style={{ maxHeight: 190 }}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+              >
+                {mentionCandidates.slice(0, 12).map((item: any) => (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={styles.mentionOptionRow}
+                    activeOpacity={0.75}
+                    onPress={() => handleSelectCommentMention(item)}
+                  >
+                    <View
+                      style={[
+                        styles.mentionOptionAvatar,
+                        (item.isAll || item.isDept) && { backgroundColor: '#DBEAFE' },
+                      ]}
+                    >
+                      {item.isAll || item.isDept ? (
+                        <MaterialCommunityIcons name="account-group" size={16} color="#0084FF" />
+                      ) : item.avatarUrl && resolveFileUrl(item.avatarUrl) ? (
+                        <Image
+                          source={{ uri: resolveFileUrl(item.avatarUrl)! }}
+                          style={{ width: 32, height: 32, borderRadius: 16 }}
+                        />
+                      ) : (
+                        <Text style={styles.mentionOptionInitials}>
+                          {getInitials(item.fullName)}
+                        </Text>
+                      )}
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.mentionOptionName} numberOfLines={1}>
+                        {item.fullName}
+                      </Text>
+                      {item.subtitle ? (
+                        <Text style={styles.mentionOptionSub} numberOfLines={1}>
+                          {item.subtitle}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+          )}
           <View style={styles.commentInputRow}>
             <TextInput
               ref={commentInputRef}
               style={styles.commentInput}
-              placeholder={replyingTo ? `Trả lời @${replyingTo.authorName}...` : 'Viết bình luận...'}
+              placeholder={replyingTo ? `Trả lời @${replyingTo.authorName}...` : 'Viết bình luận (gõ @ để nhắc tên)...'}
               placeholderTextColor={colors.muted}
               value={commentText}
-              onChangeText={setCommentText}
+              onChangeText={handleCommentTextChange}
               multiline
             />
             <Pressable
@@ -1418,9 +1659,13 @@ export function PendingNewsfeedListScreen() {
                     }}
                   >
                     <View style={styles.authorRow}>
-                      <View style={newsStyles.avatarCircle}>
-                        <Text style={newsStyles.avatarText}>{initials}</Text>
-                      </View>
+                      <NewsfeedAuthorAvatar
+                        author={post.author}
+                        displayName={authorName}
+                        size={40}
+                        containerStyle={newsStyles.avatarCircle}
+                        textStyle={newsStyles.avatarText}
+                      />
                       <View style={styles.authorInfo}>
                         <Text style={styles.authorName}>{authorName}</Text>
                         <Text style={styles.postTime}>{timeAgo(post.createdAt)}</Text>
@@ -1588,9 +1833,13 @@ export function PendingNewsfeedDetailScreen({ postId }: { postId: string }) {
           >
             <View style={styles.postCard}>
               <View style={styles.authorRow}>
-                <View style={newsStyles.avatarCircle}>
-                  <Text style={newsStyles.avatarText}>{getInitials(getUserDisplayName(post.author))}</Text>
-                </View>
+                <NewsfeedAuthorAvatar
+                  author={post.author}
+                  displayName={getUserDisplayName(post.author)}
+                  size={40}
+                  containerStyle={newsStyles.avatarCircle}
+                  textStyle={newsStyles.avatarText}
+                />
                 <View style={styles.authorInfo}>
                   <Text style={styles.authorName}>{getUserDisplayName(post.author)}</Text>
                   <Text style={styles.postTime}>{timeAgo(post.createdAt)}</Text>
@@ -2296,6 +2545,54 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  commentMentionText: {
+    color: '#0084FF',
+    fontWeight: '700',
+  },
+  mentionPopupBox: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 8,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    elevation: 5,
+  },
+  mentionOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#F1F5F9',
+  },
+  mentionOptionAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentionOptionInitials: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#102739',
+  },
+  mentionOptionName: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0F172A',
+  },
+  mentionOptionSub: {
+    fontSize: 11.5,
+    color: '#64748B',
   },
 });
 

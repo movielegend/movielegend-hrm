@@ -112,7 +112,7 @@ export function AttendanceCheckpointView({
 
   const { time, date } = formatLiveClock(now);
   const isCheckOut = mode === 'out';
-  const ctaColor = confirmAccentColor ?? colors.primary;
+  const ctaColor = confirmAccentColor ?? (isCheckOut ? '#BE123C' : colors.primary);
 
   const gpsReady = Boolean(location && !locationError);
 

@@ -194,13 +194,35 @@ export class ChatController {
     return this.chatService.addGroupMembers(groupId, userIds, user);
   }
 
+  @ApiOperation({ summary: 'Xóa thành viên khỏi nhóm chat tùy chỉnh (chỉ quản trị viên nhóm)' })
+  @Delete('groups/:groupId/members/:memberId')
+  removeGroupMember(
+    @Param('groupId') groupId: string,
+    @Param('memberId') memberId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.chatService.removeGroupMember(groupId, memberId, user);
+  }
+
+  @ApiOperation({ summary: 'Cấp hoặc gỡ quyền quản trị viên nhóm chat' })
+  @Patch('groups/:groupId/members/:memberId/role')
+  updateGroupMemberRole(
+    @Param('groupId') groupId: string,
+    @Param('memberId') memberId: string,
+    @Body('role') role: 'ADMIN' | 'MEMBER',
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.chatService.updateGroupMemberRole(groupId, memberId, role, user);
+  }
+
   @ApiOperation({ summary: 'Rời khỏi nhóm chat tùy chỉnh' })
   @Post('groups/:groupId/leave')
   leaveGroup(
     @Param('groupId') groupId: string,
+    @Body('newAdminId') newAdminId: string | undefined,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.chatService.leaveGroup(groupId, user);
+    return this.chatService.leaveGroup(groupId, user, newAdminId);
   }
 
   @ApiOperation({ summary: 'Lấy danh sách ảnh, file, liên kết trong nhóm' })

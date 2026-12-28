@@ -3215,6 +3215,7 @@ model ChatGroup {
   avatarUrl     String?
   themeKey      String?
   backgroundUrl String?
+  createdById   String?       @db.Uuid
   type          ChatGroupType @default(CUSTOM)
   isArchived   Boolean       @default(false)
   createdAt    DateTime      @default(now())
@@ -3236,6 +3237,7 @@ model ChatGroupMember {
   clearedAt  DateTime?
   lastReadAt DateTime?
   isMuted    Boolean   @default(false)
+  role       String    @default("MEMBER")
 
   group ChatGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
   user  User      @relation(fields: [userId], references: [id], onDelete: Cascade)

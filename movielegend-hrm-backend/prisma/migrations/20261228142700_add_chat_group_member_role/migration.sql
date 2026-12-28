@@ -1,0 +1,3 @@
+-- AlterTable
+ALTER TABLE "chat_groups" ADD COLUMN IF NOT EXISTS "createdById" UUID;
+ALTER TABLE "chat_group_members" ADD COLUMN IF NOT EXISTS "role" TEXT NOT NULL DEFAULT 'MEMBER';

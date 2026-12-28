@@ -25,13 +25,17 @@ import {
   useAddGroupMembers,
   useCreateCustomChat,
   useGroupMedia,
+  useGroupMembers,
   useGroupSettings,
   useLeaveChatGroup,
   usePinnedMessages,
+  useRemoveGroupMember,
   useToggleMuteGroup,
   useTogglePinMessage,
   useUpdateChatGroup,
+  useUpdateGroupMemberRole,
 } from '../../hooks/useChat';
+import { useAuth } from '../../providers/AuthProvider';
 import { useEmployees } from '../../hooks/useEmployees';
 import { uploadFile } from '../../api/uploads.api';
 import { CustomAlert } from '../../components/CustomAlert';
@@ -51,6 +55,8 @@ interface GroupInfoModalProps {
   members: Array<{ id: string; userCode?: string; fullName: string; avatarUrl?: string | null }>;
   messages?: any[];
   onOpenCreateGroup?: () => void;
+  initialSubView?: SubView;
+  onJumpToMessage?: (messageId: string) => void;
 }
 
 type SubView =
@@ -63,7 +69,8 @@ type SubView =
   | 'RENAME'
   | 'THEME'
   | 'NOTIFICATIONS'
-  | 'CREATE_GROUP';
+  | 'CREATE_GROUP'
+  | 'TRANSFER_ADMIN';
 
 export function GroupInfoModal({
   visible,
@@ -77,12 +84,15 @@ export function GroupInfoModal({
   members,
   messages = [],
   onOpenCreateGroup,
+  initialSubView = 'MAIN',
+  onJumpToMessage,
 }: GroupInfoModalProps) {
   const router = useRouter();
   const segments = useSegments();
+  const { user } = useAuth();
   const { getStatus } = usePresence();
 
-  const [subView, setSubView] = useState<SubView>('MAIN');
+  const [subView, setSubView] = useState<SubView>(initialSubView);
   const [mediaTab, setMediaTab] = useState<'IMAGE' | 'FILE' | 'LINK'>('IMAGE');
   const [zoomUri, setZoomUri] = useState<string | null>(null);
 
@@ -95,7 +105,10 @@ export function GroupInfoModal({
   React.useEffect(() => {
     setLocalThemeKey(groupThemeKey);
     setLocalBgUrl(groupBackgroundUrl);
-  }, [groupThemeKey, groupBackgroundUrl, visible]);
+    if (visible) {
+      setSubView(initialSubView);
+    }
+  }, [groupThemeKey, groupBackgroundUrl, visible, initialSubView]);
 
   const activeTheme = getChatTheme(localThemeKey);
 
@@ -115,16 +128,53 @@ export function GroupInfoModal({
   const [notifSound, setNotifSound] = useState('Pop Ding');
 
   const settingsQuery = useGroupSettings(groupId, visible);
+  const groupMembersQuery = useGroupMembers(groupId, visible);
   const mediaQuery = useGroupMedia(groupId, undefined, visible && subView === 'MEDIA');
   const pinnedQuery = usePinnedMessages(groupId, visible && subView === 'PINNED');
   const employeesQuery = useEmployees({ limit: 200 });
 
   const updateGroupMutation = useUpdateChatGroup(groupId);
   const addMembersMutation = useAddGroupMembers(groupId);
+  const removeMemberMutation = useRemoveGroupMember(groupId);
+  const updateMemberRoleMutation = useUpdateGroupMemberRole(groupId);
   const leaveGroupMutation = useLeaveChatGroup(groupId);
   const toggleMuteMutation = useToggleMuteGroup(groupId);
   const togglePinMutation = useTogglePinMessage(groupId);
   const createCustomChatMutation = useCreateCustomChat();
+
+  const resolvedMembers = useMemo<
+    Array<{
+      id: string;
+      userCode?: string;
+      fullName: string;
+      avatarUrl?: string | null;
+      role: 'ADMIN' | 'MEMBER';
+      isCreator: boolean;
+    }>
+  >(() => {
+    const apiList = Array.isArray(groupMembersQuery.data) ? groupMembersQuery.data : [];
+    if (apiList.length > 0) {
+      return apiList.map((m: any) => ({
+        id: m.id || m.userId,
+        userCode: m.userCode || '',
+        fullName: m.fullName || 'Thành viên',
+        avatarUrl: m.avatarUrl ?? null,
+        role: (m.role === 'ADMIN' ? 'ADMIN' : 'MEMBER') as 'ADMIN' | 'MEMBER',
+        isCreator: Boolean(m.isCreator),
+      }));
+    }
+    return members.map((m) => ({
+      ...m,
+      role: 'MEMBER' as 'ADMIN' | 'MEMBER',
+      isCreator: false,
+    }));
+  }, [groupMembersQuery.data, members]);
+
+  const isCurrentUserGroupAdmin = useMemo(() => {
+    if (groupType !== 'CUSTOM' || !user?.id) return false;
+    const me = resolvedMembers.find((m) => m.id === user.id);
+    return Boolean(me && (me.role === 'ADMIN' || me.isCreator));
+  }, [groupType, resolvedMembers, user?.id]);
 
   const isDirect = groupType === 'DIRECT';
   const isMuted = Boolean(settingsQuery.data?.isMuted);
@@ -396,6 +446,14 @@ export function GroupInfoModal({
   };
 
   const handleLeaveGroup = () => {
+    const otherMembers = resolvedMembers.filter((m) => m.id !== user?.id);
+    const adminCount = resolvedMembers.filter((m) => m.role === 'ADMIN' || m.isCreator).length;
+
+    if (groupType === 'CUSTOM' && isCurrentUserGroupAdmin && adminCount <= 1 && otherMembers.length > 0) {
+      setSubView('TRANSFER_ADMIN');
+      return;
+    }
+
     CustomAlert.alert('Rời khỏi đoạn chat', `Bạn có chắc muốn rời khỏi nhóm "${groupName}"?`, [
       { text: 'Hủy', style: 'cancel' },
       {
@@ -403,7 +461,7 @@ export function GroupInfoModal({
         style: 'destructive',
         onPress: async () => {
           try {
-            await leaveGroupMutation.mutateAsync();
+            await leaveGroupMutation.mutateAsync(undefined);
             handleCloseModal();
             router.back();
           } catch (err: any) {
@@ -412,6 +470,77 @@ export function GroupInfoModal({
         },
       },
     ]);
+  };
+
+  const handleOpenMemberActions = (member: {
+    id: string;
+    fullName: string;
+    role: 'ADMIN' | 'MEMBER';
+    isCreator?: boolean;
+  }) => {
+    if (groupType !== 'CUSTOM' || !isCurrentUserGroupAdmin || member.id === user?.id) return;
+
+    const actions: Array<{
+      text: string;
+      style?: 'default' | 'cancel' | 'destructive';
+      onPress?: () => void;
+    }> = [];
+
+    if (member.role !== 'ADMIN') {
+      actions.push({
+        text: 'Chỉ định làm quản trị viên',
+        onPress: async () => {
+          try {
+            await updateMemberRoleMutation.mutateAsync({ memberId: member.id, role: 'ADMIN' });
+            CustomAlert.alert('Thành công', `Đã cấp quyền quản trị viên cho ${member.fullName}.`);
+          } catch (err: any) {
+            CustomAlert.alert('Lỗi', err?.response?.data?.message || 'Không thể cấp quyền quản trị viên');
+          }
+        },
+      });
+    } else if (!member.isCreator) {
+      actions.push({
+        text: 'Gỡ quyền quản trị viên',
+        onPress: async () => {
+          try {
+            await updateMemberRoleMutation.mutateAsync({ memberId: member.id, role: 'MEMBER' });
+            CustomAlert.alert('Thành công', `Đã gỡ quyền quản trị viên của ${member.fullName}.`);
+          } catch (err: any) {
+            CustomAlert.alert('Lỗi', err?.response?.data?.message || 'Không thể gỡ quyền quản trị viên');
+          }
+        },
+      });
+    }
+
+    if (!member.isCreator) {
+      actions.push({
+        text: 'Xóa khỏi nhóm',
+        style: 'destructive',
+        onPress: () => {
+          CustomAlert.alert(
+            'Xóa thành viên',
+            `Bạn có chắc muốn xóa "${member.fullName}" khỏi nhóm "${groupName}"?`,
+            [
+              { text: 'Hủy', style: 'cancel' },
+              {
+                text: 'Xóa',
+                style: 'destructive',
+                onPress: async () => {
+                  try {
+                    await removeMemberMutation.mutateAsync(member.id);
+                  } catch (err: any) {
+                    CustomAlert.alert('Lỗi', err?.response?.data?.message || 'Không thể xóa thành viên');
+                  }
+                },
+              },
+            ],
+          );
+        },
+      });
+    }
+
+    actions.push({ text: 'Đóng', style: 'cancel' });
+    CustomAlert.alert(member.fullName, 'Quản lý thành viên trong nhóm', actions);
   };
 
   const handleOpenCreateGroupFlow = () => {
@@ -455,6 +584,8 @@ export function GroupInfoModal({
       ? 'Thông báo và âm thanh'
       : subView === 'CREATE_GROUP'
       ? 'Tạo nhóm chat mới'
+      : subView === 'TRANSFER_ADMIN'
+      ? 'Chuyển quyền quản trị viên'
       : '';
 
   return (
@@ -502,7 +633,15 @@ export function GroupInfoModal({
           </View>
         ) : (
           <View style={styles.subTopBar}>
-            <Pressable onPress={() => setSubView('MAIN')} hitSlop={10} style={styles.backBtn}>
+            <Pressable
+              onPress={() =>
+                initialSubView === 'PINNED' && subView === 'PINNED'
+                  ? handleCloseModal()
+                  : setSubView('MAIN')
+              }
+              hitSlop={10}
+              style={styles.backBtn}
+            >
               <MaterialCommunityIcons name="chevron-left" size={28} color="#0F172A" />
             </Pressable>
             <Text style={styles.topBarTitle} numberOfLines={1}>
@@ -520,6 +659,12 @@ export function GroupInfoModal({
                 <View style={styles.heroAvatarRing}>
                   {resolvedGroupAvatar ? (
                     <Image source={{ uri: resolvedGroupAvatar }} style={styles.heroAvatarImage} />
+                  ) : isDirect ? (
+                    <View style={[styles.heroAvatarFallback, { backgroundColor: '#DBEAFE' }]}>
+                      <Text style={{ fontSize: 30, fontWeight: '700', color: '#102739' }}>
+                        {renderInitials(groupName)}
+                      </Text>
+                    </View>
                   ) : (
                     <View style={styles.heroAvatarFallback}>
                       <MaterialCommunityIcons name="account-group" size={42} color="#102739" />
@@ -778,14 +923,20 @@ export function GroupInfoModal({
         {/* SubView: Full Members List */}
         {subView === 'MEMBERS' && (
           <FlatList
-            data={members}
+            data={resolvedMembers}
             keyExtractor={(item) => item.id}
             contentContainerStyle={styles.listPad}
             renderItem={({ item }) => {
               const uri = item.avatarUrl ? resolveFileUrl(item.avatarUrl) : null;
               const isOnline = getStatus(item.id).isOnline;
+              const canManage =
+                groupType === 'CUSTOM' && isCurrentUserGroupAdmin && item.id !== user?.id && !item.isCreator;
               return (
-                <View style={styles.listRow}>
+                <Pressable
+                  style={styles.listRow}
+                  disabled={!canManage}
+                  onPress={() => handleOpenMemberActions(item)}
+                >
                   <View style={styles.listAvatarBox}>
                     {uri ? (
                       <Image source={{ uri }} style={styles.listAvatarImg} />
@@ -799,15 +950,89 @@ export function GroupInfoModal({
                     {isOnline && <View style={styles.onlineDotSmall} />}
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.listRowTitle}>{item.fullName}</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={styles.listRowTitle}>{item.fullName}</Text>
+                      {groupType === 'CUSTOM' && (item.role === 'ADMIN' || item.isCreator) && (
+                        <View style={styles.groupAdminBadge}>
+                          <Text style={styles.groupAdminBadgeText}>Quản trị viên</Text>
+                        </View>
+                      )}
+                    </View>
                     <Text style={styles.listRowSub}>
                       {isOnline ? 'Đang hoạt động' : item.userCode || 'Thành viên'}
                     </Text>
                   </View>
-                </View>
+                  {canManage && (
+                    <MaterialCommunityIcons name="dots-vertical" size={20} color="#64748B" />
+                  )}
+                </Pressable>
               );
             }}
           />
+        )}
+
+        {/* SubView: Transfer Group Admin before leaving */}
+        {subView === 'TRANSFER_ADMIN' && (
+          <View style={{ flex: 1 }}>
+            <Text style={styles.transferAdminHint}>
+              Bạn là quản trị viên duy nhất của nhóm. Hãy chọn 1 thành viên để chuyển quyền quản trị viên trước khi rời nhóm:
+            </Text>
+            <FlatList
+              data={resolvedMembers.filter((m) => m.id !== user?.id)}
+              keyExtractor={(item) => item.id}
+              contentContainerStyle={styles.listPad}
+              renderItem={({ item }) => {
+                const uri = item.avatarUrl ? resolveFileUrl(item.avatarUrl) : null;
+                return (
+                  <Pressable
+                    style={styles.listRow}
+                    onPress={() => {
+                      CustomAlert.alert(
+                        'Chuyển quyền & rời nhóm',
+                        `Chỉ định "${item.fullName}" làm quản trị viên mới và rời khỏi nhóm "${groupName}"?`,
+                        [
+                          { text: 'Hủy', style: 'cancel' },
+                          {
+                            text: 'Xác nhận',
+                            style: 'destructive',
+                            onPress: async () => {
+                              try {
+                                await leaveGroupMutation.mutateAsync(item.id);
+                                handleCloseModal();
+                                router.back();
+                              } catch (err: any) {
+                                CustomAlert.alert(
+                                  'Lỗi',
+                                  err?.response?.data?.message || 'Không thể rời nhóm',
+                                );
+                              }
+                            },
+                          },
+                        ],
+                      );
+                    }}
+                  >
+                    <View style={styles.listAvatarBox}>
+                      {uri ? (
+                        <Image source={{ uri }} style={styles.listAvatarImg} />
+                      ) : (
+                        <View style={styles.listAvatarFallback}>
+                          <Text style={styles.memberAvatarInitials}>
+                            {renderInitials(item.fullName)}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.listRowTitle}>{item.fullName}</Text>
+                      <Text style={styles.listRowSub}>{item.userCode || 'Thành viên'}</Text>
+                    </View>
+                    <MaterialCommunityIcons name="chevron-right" size={20} color="#94A3B8" />
+                  </Pressable>
+                );
+              }}
+            />
+          </View>
         )}
 
         {/* SubView: Media / Files / Links */}
@@ -1004,6 +1229,9 @@ export function GroupInfoModal({
                           void Linking.openURL(urlMatch[0]);
                         } else if (imgUri) {
                           setZoomUri(imgUri);
+                        } else if (onJumpToMessage) {
+                          handleCloseModal();
+                          onJumpToMessage(item.id);
                         }
                       }}
                     >
@@ -1902,4 +2130,23 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   themeLabel: { fontSize: 12, fontWeight: '600', color: '#334155', textAlign: 'center' },
+  groupAdminBadge: {
+    backgroundColor: '#E0F2FE',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  groupAdminBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#0284C7',
+  },
+  transferAdminHint: {
+    fontSize: 13.5,
+    color: '#475569',
+    lineHeight: 19,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 4,
+  },
 });

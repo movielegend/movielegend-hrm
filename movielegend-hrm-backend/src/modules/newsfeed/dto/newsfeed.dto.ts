@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsArray, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsArray, IsBoolean, IsOptional, IsString, IsUUID } from 'class-validator';
 
 export class CreateNewsfeedPostDto {
   @ApiProperty({ description: 'Nội dung bài viết' })
@@ -62,6 +62,22 @@ export class CreateCommentDto {
   @IsOptional()
   @IsUUID()
   parentId?: string;
+
+  @ApiPropertyOptional({ description: 'Danh sách userId được nhắc đến (@mention)' })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  mentions?: string[];
+
+  @ApiPropertyOptional({ description: 'Nhắc đến toàn công ty (@All - chỉ Admin/HR)' })
+  @IsOptional()
+  @IsBoolean()
+  mentionAll?: boolean;
+
+  @ApiPropertyOptional({ description: 'Nhắc đến nhân viên phòng ban quản lý (@Phòng ban - Leader)' })
+  @IsOptional()
+  @IsBoolean()
+  mentionDepartment?: boolean;
 }
 
 export enum NewsfeedPostStatusEnum {

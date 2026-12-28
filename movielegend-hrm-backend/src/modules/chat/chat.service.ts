@@ -36,10 +36,10 @@ export class ChatService {
 
   private async checkGroupAccess(group: any, actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser): Promise<boolean> {
     const userId = actor.userId;
-    const isGlobalAdmin = actor.roles.includes('ADMIN') && (await this.scopes.getVisibleDepartmentIds(actor)) === null;
-    if (isGlobalAdmin) return true;
 
     if (group.type === 'DEPARTMENT') {
+      const isGlobalAdmin = actor.roles.includes('ADMIN') && (await this.scopes.getVisibleDepartmentIds(actor)) === null;
+      if (isGlobalAdmin) return true;
       if (!group.departmentId) return false;
       const visibleDepts = await this.scopes.getVisibleDepartmentIds(actor);
       if (visibleDepts && visibleDepts.includes(group.departmentId)) {
@@ -667,14 +667,31 @@ export class ChatService {
       }));
     }
 
-    return (group.members || []).map(m => ({
-      id: m.userId,
-      userId: m.userId,
-      userCode: m.user?.userCode || '',
-      fullName: m.user?.profile?.fullName || m.user?.userCode || 'Thành viên',
-      avatarUrl: m.user?.profile?.avatarUrl || null,
-      user: m.user,
-    }));
+    const rawMembers = [...(group.members || [])].sort(
+      (a, b) => new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime(),
+    );
+    const hasExplicitAdmin = rawMembers.some((m) => m.role === 'ADMIN');
+
+    return rawMembers.map((m, index) => {
+      const effectiveRole =
+        group.type === 'CUSTOM'
+          ? m.role === 'ADMIN' ||
+            (group.createdById && m.userId === group.createdById) ||
+            (!hasExplicitAdmin && index === 0)
+            ? 'ADMIN'
+            : 'MEMBER'
+          : m.role || 'MEMBER';
+      return {
+        id: m.userId,
+        userId: m.userId,
+        userCode: m.user?.userCode || '',
+        fullName: m.user?.profile?.fullName || m.user?.userCode || 'Thành viên',
+        avatarUrl: m.user?.profile?.avatarUrl || null,
+        role: effectiveRole,
+        isCreator: Boolean(group.createdById && m.userId === group.createdById),
+        user: m.user,
+      };
+    });
   }
 
   async createTaskGroup(taskId: string, name: string, memberIds: string[]) {
@@ -746,8 +763,12 @@ export class ChatService {
       data: {
         name,
         type: 'CUSTOM',
+        createdById: creatorId,
         members: {
-          create: allMembers.map(userId => ({ userId }))
+          create: allMembers.map(userId => ({
+            userId,
+            role: userId === creatorId ? 'ADMIN' : 'MEMBER',
+          }))
         }
       }
     });
@@ -771,17 +792,14 @@ export class ChatService {
       console.error('[ChatService] Error auto-ensuring department groups:', e);
     }
 
-    // Nếu là Global Admin (visibleDepts = null), xem mọi nhóm.
-    // Nếu là Regional Admin (visibleDepts != null), xem nhóm CUSTOM/TASK, và chỉ DEPARTMENT thuộc miền.
+    // Chỉ lấy nhóm DEPARTMENT trong phạm vi quản lý; còn các nhóm riêng (CUSTOM/TASK/DIRECT)
+    // chỉ hiển thị nếu chính tài khoản đó là thành viên trong nhóm.
     const groupTypesFilter: any[] = [];
-    
+
     if (visibleDepts === null) {
-      groupTypesFilter.push({ type: { in: ['DEPARTMENT', 'TASK', 'CUSTOM'] } });
-    } else {
-      groupTypesFilter.push({ type: { in: ['TASK', 'CUSTOM'] } });
-      if (visibleDepts.length > 0) {
-        groupTypesFilter.push({ type: 'DEPARTMENT', departmentId: { in: visibleDepts } });
-      }
+      groupTypesFilter.push({ type: 'DEPARTMENT' });
+    } else if (visibleDepts.length > 0) {
+      groupTypesFilter.push({ type: 'DEPARTMENT', departmentId: { in: visibleDepts } });
     }
 
     const groups = await this.prisma.chatGroup.findMany({
@@ -1263,14 +1281,131 @@ export class ChatService {
     return { success: true, addedCount: toAdd.length };
   }
 
-  async leaveGroup(
+  private async isGroupAdmin(group: { id: string; createdById?: string | null }, userId: string): Promise<boolean> {
+    if (group.createdById && group.createdById === userId) return true;
+    const members = await this.prisma.chatGroupMember.findMany({
+      where: { groupId: group.id },
+      orderBy: { joinedAt: 'asc' },
+      select: { userId: true, role: true },
+    });
+    const me = members.find((m) => m.userId === userId);
+    if (!me) return false;
+    if (me.role === 'ADMIN') return true;
+    const hasExplicitAdmin = members.some((m) => m.role === 'ADMIN');
+    return !hasExplicitAdmin && members[0]?.userId === userId;
+  }
+
+  async removeGroupMember(
     groupId: string,
+    targetUserId: string,
     actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser,
   ) {
     const group = await this.prisma.chatGroup.findUnique({ where: { id: groupId } });
     if (!group) throw new NotFoundException('Chat group not found');
     if (group.type !== 'CUSTOM') {
+      throw new ForbiddenException('Chỉ có thể xóa thành viên trong nhóm chat tùy chỉnh');
+    }
+    const isAdmin = await this.isGroupAdmin(group, actor.userId);
+    if (!isAdmin) {
+      throw new ForbiddenException('Chỉ quản trị viên nhóm mới có quyền xóa thành viên');
+    }
+    if (targetUserId === actor.userId) {
+      throw new ForbiddenException('Vui lòng dùng chức năng Rời khỏi đoạn chat để rời nhóm');
+    }
+    if (group.createdById && targetUserId === group.createdById) {
+      throw new ForbiddenException('Không thể xóa người tạo nhóm khỏi đoạn chat');
+    }
+
+    await this.prisma.chatGroupMember.deleteMany({
+      where: { groupId, userId: targetUserId },
+    });
+
+    this.realtime.emitToUser(targetUserId, 'chat:group_updated', { groupId, removed: true });
+    this.realtime.emitToRoom(`group:${groupId}`, 'chat:group_updated', { groupId });
+    return { success: true };
+  }
+
+  async updateGroupMemberRole(
+    groupId: string,
+    targetUserId: string,
+    role: 'ADMIN' | 'MEMBER',
+    actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser,
+  ) {
+    if (role !== 'ADMIN' && role !== 'MEMBER') {
+      throw new ForbiddenException('Vai trò không hợp lệ');
+    }
+    const group = await this.prisma.chatGroup.findUnique({ where: { id: groupId } });
+    if (!group) throw new NotFoundException('Chat group not found');
+    if (group.type !== 'CUSTOM') {
+      throw new ForbiddenException('Chỉ có thể phân quyền trong nhóm chat tùy chỉnh');
+    }
+    const isAdmin = await this.isGroupAdmin(group, actor.userId);
+    if (!isAdmin) {
+      throw new ForbiddenException('Chỉ quản trị viên nhóm mới có quyền cấp hoặc gỡ quyền quản trị');
+    }
+    if (group.createdById && targetUserId === group.createdById && role !== 'ADMIN') {
+      throw new ForbiddenException('Không thể gỡ quyền quản trị viên của người tạo nhóm');
+    }
+
+    const targetMember = await this.prisma.chatGroupMember.findUnique({
+      where: { groupId_userId: { groupId, userId: targetUserId } },
+    });
+    if (!targetMember) {
+      throw new NotFoundException('Thành viên không tồn tại trong nhóm');
+    }
+
+    if (role === 'MEMBER') {
+      const otherAdmins = await this.prisma.chatGroupMember.count({
+        where: { groupId, role: 'ADMIN', userId: { not: targetUserId } },
+      });
+      if (otherAdmins === 0 && (!group.createdById || group.createdById === targetUserId)) {
+        throw new ForbiddenException('Nhóm phải có ít nhất 1 quản trị viên');
+      }
+    }
+
+    await this.prisma.chatGroupMember.update({
+      where: { groupId_userId: { groupId, userId: targetUserId } },
+      data: { role },
+    });
+
+    this.realtime.emitToRoom(`group:${groupId}`, 'chat:group_updated', { groupId });
+    return { success: true, userId: targetUserId, role };
+  }
+
+  async leaveGroup(
+    groupId: string,
+    actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser,
+    newAdminId?: string,
+  ) {
+    const group = await this.prisma.chatGroup.findUnique({ where: { id: groupId } });
+    if (!group) throw new NotFoundException('Chat group not found');
+    if (group.type !== 'CUSTOM') {
       throw new ForbiddenException('Chỉ có thể rời khỏi nhóm chat tùy chỉnh');
+    }
+
+    const allMembers = await this.prisma.chatGroupMember.findMany({
+      where: { groupId },
+      orderBy: { joinedAt: 'asc' },
+      select: { userId: true, role: true },
+    });
+    const remaining = allMembers.filter((m) => m.userId !== actor.userId);
+    const hasOtherAdmin = remaining.some((m) => m.role === 'ADMIN');
+
+    if (remaining.length > 0 && !hasOtherAdmin) {
+      const successorId =
+        newAdminId && remaining.some((m) => m.userId === newAdminId)
+          ? newAdminId
+          : remaining[0].userId;
+      await this.prisma.chatGroupMember.update({
+        where: { groupId_userId: { groupId, userId: successorId } },
+        data: { role: 'ADMIN' },
+      });
+      if (group.createdById === actor.userId) {
+        await this.prisma.chatGroup.update({
+          where: { id: groupId },
+          data: { createdById: successorId },
+        });
+      }
     }
 
     await this.prisma.chatGroupMember.deleteMany({

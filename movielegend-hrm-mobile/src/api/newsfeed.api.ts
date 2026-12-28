@@ -98,8 +98,25 @@ export async function likePost(postId: string) {
   return unwrapData(response);
 }
 
-export async function commentPost(postId: string, content: string, parentId?: string) {
-  const response = await apiClient.post<ApiResponse<NewsfeedComment>>(`/newsfeed/${postId}/comments`, { content, parentId });
+export interface CommentMentionOptions {
+  mentions?: string[];
+  mentionAll?: boolean;
+  mentionDepartment?: boolean;
+}
+
+export async function commentPost(
+  postId: string,
+  content: string,
+  parentId?: string,
+  options?: CommentMentionOptions,
+) {
+  const response = await apiClient.post<ApiResponse<NewsfeedComment>>(`/newsfeed/${postId}/comments`, {
+    content,
+    parentId,
+    ...(options?.mentions?.length ? { mentions: options.mentions } : {}),
+    ...(options?.mentionAll ? { mentionAll: true } : {}),
+    ...(options?.mentionDepartment ? { mentionDepartment: true } : {}),
+  });
   return unwrapData(response);
 }
 

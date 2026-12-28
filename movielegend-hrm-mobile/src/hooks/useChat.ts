@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { fetchMyChatGroups, fetchAllChatGroups, fetchChatMessages, sendChatMessage, createDirectChat, createCustomChat, markGroupAsRead, deleteChatMessage, reactChatMessage, fetchMessageReactionDetails, fetchMessageSeenDetails, deleteConversationApi, updateChatGroupApi, addGroupMembersApi, leaveChatGroupApi, fetchGroupMediaApi, searchGroupMessagesApi, togglePinMessageApi, fetchPinnedMessagesApi, toggleMuteGroupApi, fetchGroupSettingsApi, type SendMessagePayload } from '../api/chat.api';
+import { fetchMyChatGroups, fetchAllChatGroups, fetchChatMessages, sendChatMessage, createDirectChat, createCustomChat, markGroupAsRead, deleteChatMessage, reactChatMessage, fetchMessageReactionDetails, fetchMessageSeenDetails, deleteConversationApi, updateChatGroupApi, addGroupMembersApi, removeGroupMemberApi, updateGroupMemberRoleApi, leaveChatGroupApi, fetchGroupMediaApi, searchGroupMessagesApi, togglePinMessageApi, fetchPinnedMessagesApi, toggleMuteGroupApi, fetchGroupSettingsApi, type SendMessagePayload } from '../api/chat.api';
 import { chatKeys } from '../constants/queryKeys';
 
 export function useChatGroups() {
@@ -444,10 +444,33 @@ export function useAddGroupMembers(groupId: string) {
   });
 }
 
+export function useRemoveGroupMember(groupId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (memberId: string) => removeGroupMemberApi(groupId, memberId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'groups', groupId, 'members'] });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.groups() });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.allGroups() });
+    },
+  });
+}
+
+export function useUpdateGroupMemberRole(groupId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ memberId, role }: { memberId: string; role: 'ADMIN' | 'MEMBER' }) =>
+      updateGroupMemberRoleApi(groupId, memberId, role),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'groups', groupId, 'members'] });
+    },
+  });
+}
+
 export function useLeaveChatGroup(groupId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => leaveChatGroupApi(groupId),
+    mutationFn: (newAdminId?: string) => leaveChatGroupApi(groupId, newAdminId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: chatKeys.groups() });
       void queryClient.invalidateQueries({ queryKey: chatKeys.allGroups() });

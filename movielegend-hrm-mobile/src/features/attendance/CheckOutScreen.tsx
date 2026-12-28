@@ -211,6 +211,8 @@ export function CheckOutScreen() {
         title="Ra ca"
         cameraTitle="Xác thực khuôn mặt ra ca"
         confirmLabel="Xác nhận ra ca"
+        confirmAccentColor="#BE123C"
+        hideClockPill
         onBack={() => router.back()}
         location={location}
         locationError={locationError}

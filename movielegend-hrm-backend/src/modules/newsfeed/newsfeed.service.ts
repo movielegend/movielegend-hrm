@@ -366,7 +366,7 @@ export class NewsfeedService {
     return { liked };
   }
 
-  async addComment(userId: string, postId: string, dto: CreateCommentDto) {
+  async addComment(userId: string, postId: string, dto: CreateCommentDto, actor?: AuthenticatedUser) {
     const comment = await this.prisma.postComment.create({
       data: {
         postId,
@@ -394,16 +394,66 @@ export class NewsfeedService {
           where: { id: postId },
           select: { authorId: true }
         });
-        
-        if (post && post.authorId !== userId && comment.author) {
-          const isAdmin = comment.author.roles?.some((r: any) => r.role?.code?.toUpperCase().includes('ADMIN'));
-          const commenterName = isAdmin ? 'Admin' : (comment.author.profile?.fullName || comment.author.userCode || 'Người dùng');
 
+        const actorRoles = (actor?.roles ?? comment.author?.roles?.map((r: any) => r.role?.code) ?? [])
+          .filter(Boolean)
+          .map((r: string) => r.toUpperCase());
+        const isAdmin = actorRoles.some((r) => r.includes('ADMIN'));
+        const isHr = actorRoles.some((r) => r === 'HR' || r.includes('HR'));
+        const isLeader = actorRoles.some((r) => r.includes('LEADER'));
+
+        const commenterName = isAdmin
+          ? 'Admin'
+          : (comment.author?.profile?.fullName || comment.author?.userCode || 'Người dùng');
+
+        const snippet = `${dto.content.substring(0, 60)}${dto.content.length > 60 ? '...' : ''}`;
+
+        // 1. Resolve @mention targets
+        const mentionSet = new Set<string>(
+          Array.isArray(dto.mentions) ? dto.mentions.filter((id) => id && id !== userId) : [],
+        );
+
+        if (dto.mentionAll && (isAdmin || isHr)) {
+          const allActiveUsers = await this.prisma.user.findMany({
+            where: { accountStatus: 'ACTIVE', id: { not: userId } },
+            select: { id: true },
+          });
+          allActiveUsers.forEach((u) => mentionSet.add(u.id));
+        } else if (dto.mentionDepartment && (isLeader || isAdmin || isHr) && actor) {
+          const ledDeptIds = await this.scope.getLedDepartmentIds(actor);
+          if (ledDeptIds.length > 0) {
+            const deptMembers = await this.prisma.departmentMember.findMany({
+              where: {
+                departmentId: { in: ledDeptIds },
+                leftAt: null,
+                userId: { not: userId },
+              },
+              select: { userId: true },
+            });
+            deptMembers.forEach((m) => mentionSet.add(m.userId));
+          }
+        }
+
+        const mentionTargetIds = Array.from(mentionSet);
+        if (mentionTargetIds.length > 0) {
+          const mentionNotif = await this.prisma.$transaction(async (tx) => {
+            return this.notificationsService.createForUsers(tx, mentionTargetIds, {
+              type: 'SYSTEM' as any,
+              title: 'Bạn được nhắc đến trong bình luận',
+              body: `${commenterName} đã nhắc đến bạn: "${snippet}"`,
+              metadata: { postId, commentId: comment.id, action: 'MENTION_COMMENT' }
+            });
+          });
+          if (mentionNotif) this.notificationsService.emitCreated(mentionNotif);
+        }
+
+        // 2. Notify post author if not already notified via mention
+        if (post && post.authorId !== userId && !mentionSet.has(post.authorId) && comment.author) {
           const notifPayload = await this.prisma.$transaction(async (tx) => {
             return this.notificationsService.createForUsers(tx, [post.authorId], {
               type: 'SYSTEM' as any,
               title: 'Bình luận mới về bài viết của bạn',
-              body: `${commenterName} đã bình luận: "${dto.content.substring(0, 50)}${dto.content.length > 50 ? '...' : ''}"`,
+              body: `${commenterName} đã bình luận: "${snippet}"`,
               metadata: { postId, action: 'COMMENT' }
             });
           });

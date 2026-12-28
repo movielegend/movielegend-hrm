@@ -42,12 +42,13 @@ import { useAuth } from '../../providers/AuthProvider';
 import { colors } from '../../theme/colors';
 import { spacing } from '../../theme/spacing';
 import { normalizeApiError } from '../../utils/api-error';
-import { useChatGroups, useAllChatGroups, useChatMessages, useSendMessage, useMarkGroupAsRead, useDeleteMessage, useReactMessage, useMessageReactionDetails, useMessageSeenDetails, useGroupMembers, useCreateCustomChat, useDeleteConversation } from '../../hooks/useChat';
+import { useChatGroups, useAllChatGroups, useChatMessages, useSendMessage, useMarkGroupAsRead, useDeleteMessage, useReactMessage, useMessageReactionDetails, useMessageSeenDetails, useGroupMembers, useCreateCustomChat, useDeleteConversation, usePinnedMessages, useTogglePinMessage } from '../../hooks/useChat';
 import { GroupInfoModal } from './GroupInfoModal';
 import { useScopedEmployees } from '../../hooks/useEmployees';
 import { usePublicDepartments } from '../../hooks/useDepartments';
 import { uploadFile } from '../../api/uploads.api';
-import { createDirectChat, sendChatMessage } from '../../api/chat.api';
+import { createDirectChat, sendChatMessage, toggleMuteGroupApi } from '../../api/chat.api';
+import { SwipeableChatRow } from './SwipeableChatRow';
 import { assertSocketUrl } from '../../constants/env';
 import { chatKeys } from '../../constants/queryKeys';
 import { CustomAlert } from '../../components/CustomAlert';
@@ -253,9 +254,16 @@ export function ChatGroupsScreen({ scope = 'member' }: { scope?: 'member' | 'all
   const createCustomChatMutation = useCreateCustomChat();
   const deleteConversationMutation = useDeleteConversation();
   const [deletedConversationIds, setDeletedConversationIds] = useState<string[]>([]);
+  const [swipedGroupId, setSwipedGroupId] = useState<string | null>(null);
+  const [pinnedGroupIds, setPinnedGroupIds] = useState<string[]>([]);
+  const [mutedGroupIds, setMutedGroupIds] = useState<Record<string, boolean>>({});
+  const [chatFilter, setChatFilter] = useState<'ALL' | 'UNREAD' | 'GROUP' | 'DIRECT'>('ALL');
+  const [chatSearchQuery, setChatSearchQuery] = useState('');
 
   const getDeletedKey = (userId?: string) =>
     `chat_deleted_conversations_${(userId || 'anonymous').replace(/[^a-zA-Z0-9_.-]/g, '_')}`;
+  const getPinnedKey = (userId?: string) =>
+    `chat_pinned_conversations_${(userId || 'anonymous').replace(/[^a-zA-Z0-9_.-]/g, '_')}`;
 
   useEffect(() => {
     if (!user?.id) return;
@@ -270,7 +278,45 @@ export function ChatGroupsScreen({ scope = 'member' }: { scope?: 'member' | 'all
         } catch (e) {}
       }
     }).catch(() => {});
+
+    const pinnedKey = getPinnedKey(user.id);
+    SecureStore.getItemAsync(pinnedKey).then((val) => {
+      if (val) {
+        try {
+          const parsed = JSON.parse(val);
+          if (Array.isArray(parsed)) {
+            setPinnedGroupIds(parsed);
+          }
+        } catch (e) {}
+      }
+    }).catch(() => {});
   }, [user?.id]);
+
+  function handleTogglePinConversation(groupId: string) {
+    const nextPinned = pinnedGroupIds.includes(groupId)
+      ? pinnedGroupIds.filter((id) => id !== groupId)
+      : [groupId, ...pinnedGroupIds];
+    setPinnedGroupIds(nextPinned);
+    if (user?.id) {
+      SecureStore.setItemAsync(getPinnedKey(user.id), JSON.stringify(nextPinned)).catch(() => {});
+    }
+  }
+
+  async function handleToggleMuteConversation(group: any) {
+    const currentMuted = mutedGroupIds[group.id] ?? Boolean(group.isMuted);
+    const nextMuted = !currentMuted;
+    setMutedGroupIds((prev) => ({ ...prev, [group.id]: nextMuted }));
+    try {
+      await toggleMuteGroupApi(group.id, nextMuted);
+      Toast.show({
+        type: 'success',
+        text1: nextMuted ? 'Đã tắt thông báo' : 'Đã bật thông báo',
+      });
+    } catch {
+      setMutedGroupIds((prev) => ({ ...prev, [group.id]: currentMuted }));
+      Toast.show({ type: 'error', text1: 'Không thể cập nhật thông báo' });
+    }
+  }
 
   function handlePromptDeleteConversation(group: any, groupName: string) {
     showConfirm({
@@ -582,146 +628,218 @@ export function ChatGroupsScreen({ scope = 'member' }: { scope?: 'member' | 'all
     }
   };
 
-  return (
-    <View style={adminChatStyles.screen}>
-      <StatusBar barStyle="light-content" backgroundColor="#102739" translucent={false} />
+  const formatShortChatTime = (iso?: string | null) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const now = new Date();
+    const isToday =
+      d.getDate() === now.getDate() &&
+      d.getMonth() === now.getMonth() &&
+      d.getFullYear() === now.getFullYear();
+    if (isToday) {
+      return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false });
+    }
+    return `${d.getDate()}/${d.getMonth() + 1}`;
+  };
 
-      {/* Header Container */}
-      <View style={[adminChatStyles.headerWrap, { paddingTop: Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20) + 6 }]}>
-        <View style={adminChatStyles.decorativeCurve} />
-        <View style={adminChatStyles.headerRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={adminChatStyles.headerTitle}>Nhóm chat</Text>
-            <Text style={adminChatStyles.headerSubtitle}>Kết nối mọi người trong công ty</Text>
-          </View>
+  const unreadGroupsCount = useMemo(
+    () => groupItems.filter((g: any) => (g.unreadCount ?? 0) > 0).length,
+    [groupItems],
+  );
+  const customGroupsCount = useMemo(
+    () => groupItems.filter((g: any) => g.type !== 'DIRECT').length,
+    [groupItems],
+  );
+
+  const displayedGroupItems = useMemo(() => {
+    const q = chatSearchQuery.trim().toLowerCase();
+    return [...groupItems]
+      .filter((g: any) => {
+        if (chatFilter === 'UNREAD' && (g.unreadCount ?? 0) <= 0) return false;
+        if (chatFilter === 'GROUP' && g.type === 'DIRECT') return false;
+        if (chatFilter === 'DIRECT' && g.type !== 'DIRECT') return false;
+        if (q) {
+          const name = String(g.name || g.department?.name || '').toLowerCase();
+          const last = String(g.latestMessage?.content || '').toLowerCase();
+          return name.includes(q) || last.includes(q);
+        }
+        return true;
+      })
+      .sort((a: any, b: any) => {
+        const aPinned = pinnedGroupIds.includes(a.id) ? 1 : 0;
+        const bPinned = pinnedGroupIds.includes(b.id) ? 1 : 0;
+        return bPinned - aPinned;
+      });
+  }, [groupItems, chatFilter, chatSearchQuery, pinnedGroupIds]);
+
+  return (
+    <View style={[adminChatStyles.screen, { backgroundColor: '#FFFFFF' }]}>
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent={false} />
+
+      {/* Messenger-style Top Header */}
+      <View
+        style={[
+          adminChatStyles.messengerHeader,
+          { paddingTop: Math.max(insets.top, Platform.OS === 'ios' ? 44 : 16) + 4 },
+        ]}
+      >
+        <Text style={adminChatStyles.messengerTitle}>Tin nhắn</Text>
+        <View style={adminChatStyles.messengerHeaderActions}>
+          {departmentLeaders.length > 0 && (
+            <TouchableOpacity
+              style={adminChatStyles.messengerIconBtn}
+              activeOpacity={0.75}
+              onPress={() => setLeaderModalVisible(true)}
+            >
+              <MaterialCommunityIcons name="account-group-outline" size={22} color="#0F172A" />
+            </TouchableOpacity>
+          )}
           <TouchableOpacity
-            style={adminChatStyles.createGroupPillBtn}
-            activeOpacity={0.8}
+            style={adminChatStyles.messengerIconBtn}
+            activeOpacity={0.75}
             onPress={() => setCreateGroupModalVisible(true)}
           >
-            <MaterialCommunityIcons name="plus" size={16} color="#FFFFFF" />
-            <Text style={adminChatStyles.createGroupPillText}>Tạo nhóm</Text>
+            <MaterialCommunityIcons name="square-edit-outline" size={22} color="#0F172A" />
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* Main Curved White Sheet */}
-      <View style={adminChatStyles.curvedSheet}>
-        <ScrollView
-          style={{ flex: 1 }}
-          contentContainerStyle={[
-            adminChatStyles.sheetScrollContent,
-            { paddingBottom: Math.max(insets.bottom, 16) + 84 },
-          ]}
-          onScroll={tabBarScroll.onScroll}
-          scrollEventThrottle={16}
-          showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={groups.isRefetching} onRefresh={() => void groups.refetch()} />}
-        >
-          {/* Section 1: Trưởng phòng (Messenger Stories / Active Style) */}
-          {departmentLeaders.length > 0 && (
-            <View style={adminChatStyles.leadersSection}>
-              <View style={adminChatStyles.sectionHeaderRow}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Text style={adminChatStyles.sectionTitle}>Trưởng phòng</Text>
-                  <View style={adminChatStyles.onlineCountBadge}>
-                    <View style={adminChatStyles.onlineCountDot} />
-                    <Text style={adminChatStyles.onlineCountText}>{onlineLeadersCount}</Text>
-                  </View>
-                </View>
-                <TouchableOpacity
-                  onPress={() => setLeaderModalVisible(true)}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}
-                  activeOpacity={0.7}
-                >
-                  <Text style={adminChatStyles.seeAllLeadersText}>Tất cả</Text>
-                  <MaterialCommunityIcons name="chevron-right" size={16} color="#102739" />
-                </TouchableOpacity>
-              </View>
-
-              {/* Horizontal Story / Active Bubbles */}
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={adminChatStyles.leaderHorizontalScroll}
-                nestedScrollEnabled
-              >
-                {departmentLeaders.map((leader) => {
-                  const colorScheme = getAvatarColor(leader.fullName);
-                  const isConnecting = connectingLeaderId === leader.userId;
-
-                  return (
-                    <TouchableOpacity
-                      key={leader.userId}
-                      style={adminChatStyles.leaderBubbleItem}
-                      activeOpacity={0.75}
-                      disabled={isConnecting}
-                      onPress={() => handleOpenDirectChat(leader)}
-                    >
-                      <View style={adminChatStyles.leaderAvatarWrap}>
-                        {leader.avatarUrl ? (
-                          <Image
-                            source={{ uri: leader.avatarUrl }}
-                            style={adminChatStyles.leaderBubbleAvatar}
-                          />
-                        ) : (
-                          <View style={[adminChatStyles.leaderBubbleAvatar, { backgroundColor: colorScheme.bg }]}>
-                            <Text style={[adminChatStyles.leaderBubbleInitials, { color: colorScheme.text }]}>
-                              {getInitials(leader.fullName)}
-                            </Text>
-                          </View>
-                        )}
-
-                        {/* Online Green Badge */}
-                        {getUserPresence(leader.userId).isOnline ? (
-                          <View style={adminChatStyles.activeOnlineDot} />
-                        ) : null}
-
-                        {/* Loading Spinner overlay if connecting */}
-                        {isConnecting && (
-                          <View style={adminChatStyles.leaderBubbleLoadingOverlay}>
-                            <ActivityIndicator size="small" color="#FFFFFF" />
-                          </View>
-                        )}
-                      </View>
-
-                      <Text style={adminChatStyles.leaderBubbleName} numberOfLines={1}>
-                        {leader.fullName}
-                      </Text>
-                      <Text style={adminChatStyles.leaderBubbleDept} numberOfLines={1}>
-                        {getShortDeptName(leader.departmentName)}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-
-                {/* Button: Xem tất cả */}
-                <TouchableOpacity
-                  style={adminChatStyles.leaderBubbleItem}
-                  activeOpacity={0.75}
-                  onPress={() => setLeaderModalVisible(true)}
-                >
-                  <View style={adminChatStyles.seeAllBubbleCircle}>
-                    <MaterialCommunityIcons name="dots-horizontal" size={24} color="#102739" />
-                  </View>
-                  <Text style={adminChatStyles.leaderBubbleName} numberOfLines={1}>
-                    Xem thêm
-                  </Text>
-                  <Text style={adminChatStyles.leaderBubbleDept} numberOfLines={1}>
-                    Tất cả ({departmentLeaders.length})
-                  </Text>
-                </TouchableOpacity>
-              </ScrollView>
-            </View>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: '#FFFFFF' }}
+        contentContainerStyle={{
+          paddingBottom: Math.max(insets.bottom, 16) + 84,
+        }}
+        onScroll={tabBarScroll.onScroll}
+        scrollEventThrottle={16}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={groups.isRefetching} onRefresh={() => void groups.refetch()} />}
+      >
+        {/* Search Pill */}
+        <View style={adminChatStyles.messengerSearchWrap}>
+          <MaterialCommunityIcons name="magnify" size={20} color="#64748B" />
+          <TextInput
+            style={adminChatStyles.messengerSearchInput}
+            placeholder="Tìm kiếm đoạn chat hoặc đồng nghiệp"
+            placeholderTextColor="#64748B"
+            value={chatSearchQuery}
+            onChangeText={setChatSearchQuery}
+          />
+          {chatSearchQuery.length > 0 && (
+            <TouchableOpacity onPress={() => setChatSearchQuery('')} hitSlop={8}>
+              <MaterialCommunityIcons name="close-circle" size={18} color="#94A3B8" />
+            </TouchableOpacity>
           )}
+        </View>
 
-          {/* Section 2: Trò chuyện gần đây */}
-          <View style={adminChatStyles.recentSection}>
-            <Text style={adminChatStyles.sectionTitle}>Trò chuyện gần đây</Text>
+        {/* Horizontal Active Contacts / Stories Strip */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={adminChatStyles.messengerStoriesRow}
+          nestedScrollEnabled
+        >
+          <TouchableOpacity
+            style={adminChatStyles.storyTile}
+            activeOpacity={0.75}
+            onPress={() => setCreateGroupModalVisible(true)}
+          >
+            <View style={adminChatStyles.storyAddCircle}>
+              <MaterialCommunityIcons name="plus" size={26} color="#0F172A" />
+            </View>
+            <Text style={adminChatStyles.storyName} numberOfLines={1}>
+              Tạo nhóm
+            </Text>
+          </TouchableOpacity>
 
-            <View style={adminChatStyles.recentGroupList}>
-              {groupItems.length > 0 ? (
-                groupItems.map((group: any) => {
+          {departmentLeaders.map((leader) => {
+            const colorScheme = getAvatarColor(leader.fullName);
+            const isConnecting = connectingLeaderId === leader.userId;
+            const isOnline = getUserPresence(leader.userId).isOnline;
+            const shortName = leader.fullName.split(' ').slice(-2).join(' ');
+
+            return (
+              <TouchableOpacity
+                key={leader.userId}
+                style={adminChatStyles.storyTile}
+                activeOpacity={0.75}
+                disabled={isConnecting}
+                onPress={() => handleOpenDirectChat(leader)}
+              >
+                <View style={adminChatStyles.storyAvatarWrap}>
+                  {leader.avatarUrl ? (
+                    <Image source={{ uri: leader.avatarUrl }} style={adminChatStyles.storyAvatarImg} />
+                  ) : (
+                    <View style={[adminChatStyles.storyAvatarImg, { backgroundColor: colorScheme.bg }]}>
+                      <Text style={[adminChatStyles.leaderBubbleInitials, { color: colorScheme.text }]}>
+                        {getInitials(leader.fullName)}
+                      </Text>
+                    </View>
+                  )}
+                  {isOnline && <View style={adminChatStyles.storyOnlineDot} />}
+                  {isConnecting && (
+                    <View style={adminChatStyles.leaderBubbleLoadingOverlay}>
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    </View>
+                  )}
+                </View>
+                <Text style={adminChatStyles.storyName} numberOfLines={1}>
+                  {shortName}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        {/* Filter Pills */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={adminChatStyles.filterPillsRow}
+          nestedScrollEnabled
+        >
+          {(
+            [
+              { key: 'ALL', label: 'Tất cả' },
+              {
+                key: 'UNREAD',
+                label: unreadGroupsCount > 0 ? `Chưa đọc ${unreadGroupsCount}` : 'Chưa đọc',
+              },
+              {
+                key: 'GROUP',
+                label: customGroupsCount > 0 ? `Nhóm ${customGroupsCount}` : 'Nhóm',
+              },
+              { key: 'DIRECT', label: '1-1' },
+            ] as const
+          ).map((pill) => {
+            const active = chatFilter === pill.key;
+            return (
+              <TouchableOpacity
+                key={pill.key}
+                activeOpacity={0.75}
+                onPress={() => setChatFilter(pill.key)}
+                style={[
+                  adminChatStyles.filterPillBtn,
+                  active && adminChatStyles.filterPillBtnActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    adminChatStyles.filterPillText,
+                    active && adminChatStyles.filterPillTextActive,
+                  ]}
+                >
+                  {pill.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        {/* Chat List */}
+        <View style={adminChatStyles.messengerListWrap}>
+          {displayedGroupItems.length > 0 ? (
+            displayedGroupItems.map((group: any) => {
                   const isCompany = !group.departmentId && !group.taskId && group.type !== 'DIRECT' && group.type !== 'CUSTOM';
                   const isDirect = group.type === 'DIRECT';
                   let groupName = group.name ?? group.department?.name ?? 'Nhóm chat';
@@ -788,98 +906,135 @@ export function ChatGroupsScreen({ scope = 'member' }: { scope?: 'member' | 'all
 
                   const colorScheme = getAvatarColor(groupName);
                   const isUserOnline = directUserId ? getUserPresence(directUserId).isOnline : false;
+                  const isPinned = pinnedGroupIds.includes(group.id);
+                  const isMuted = mutedGroupIds[group.id] ?? Boolean(group.isMuted);
+                  const canDelete = isDirect || group.type === 'CUSTOM';
 
                   return (
-                    <TouchableOpacity
+                    <SwipeableChatRow
                       key={group.id}
-                      style={adminChatStyles.recentGroupItem}
-                      activeOpacity={0.7}
-                      delayLongPress={350}
-                      onLongPress={() => handlePromptDeleteConversation(group, groupName)}
-                      onPress={() => {
-                        const basePath = user?.roles?.includes('ADMIN') ? '/admin/chat' :
-                          user?.roles?.includes('HR') ? '/hr/chat' :
-                            user?.roles?.includes('LEADER') ? '/leader/chat' : '/employee/chat';
-
-                        if (unreadCount > 0) {
-                          markAsRead.mutateAsync(group.id).catch(console.error);
-                        }
-
-                        router.push(`${basePath}/${group.id}?name=${encodeURIComponent(groupName)}` as any);
-                      }}
+                      isOpen={swipedGroupId === group.id}
+                      onOpen={() => setSwipedGroupId(group.id)}
+                      onClose={() => setSwipedGroupId((prev) => (prev === group.id ? null : prev))}
+                      isMuted={isMuted}
+                      isPinned={isPinned}
+                      canDelete={canDelete}
+                      onToggleMute={() => void handleToggleMuteConversation(group)}
+                      onTogglePin={() => handleTogglePinConversation(group.id)}
+                      onDelete={() => handlePromptDeleteConversation(group, groupName)}
                     >
-                      <View style={adminChatStyles.recentGroupAvatar}>
-                        {avatarUri ? (
-                          <Image
-                            source={{ uri: avatarUri }}
-                            style={adminChatStyles.recentGroupAvatarImg}
-                          />
-                        ) : isDirect ? (
-                          <View style={[adminChatStyles.recentGroupAvatarPlaceholder, { backgroundColor: colorScheme.bg }]}>
-                            <Text style={[adminChatStyles.recentGroupAvatarInitials, { color: colorScheme.text }]}>
-                              {getInitials(groupName)}
-                            </Text>
-                          </View>
-                        ) : (
-                          <View style={[adminChatStyles.recentGroupAvatarPlaceholder, { backgroundColor: isCompany ? '#E0F2FE' : '#F1F5F9' }]}>
-                            <MaterialCommunityIcons
-                              name={isCompany ? 'domain' : 'account-group'}
-                              size={22}
-                              color="#102739"
+                      <TouchableOpacity
+                        style={adminChatStyles.messengerRow}
+                        activeOpacity={0.7}
+                        delayLongPress={350}
+                        onLongPress={() => canDelete && handlePromptDeleteConversation(group, groupName)}
+                        onPress={() => {
+                          if (swipedGroupId) {
+                            setSwipedGroupId(null);
+                            return;
+                          }
+                          const basePath = user?.roles?.includes('ADMIN') ? '/admin/chat' :
+                            user?.roles?.includes('HR') ? '/hr/chat' :
+                              user?.roles?.includes('LEADER') ? '/leader/chat' : '/employee/chat';
+
+                          if (unreadCount > 0) {
+                            markAsRead.mutateAsync(group.id).catch(console.error);
+                          }
+
+                          router.push(`${basePath}/${group.id}?name=${encodeURIComponent(groupName)}` as any);
+                        }}
+                      >
+                        <View style={adminChatStyles.unreadDotSlot}>
+                          {unreadCount > 0 && <View style={adminChatStyles.unreadBlueDot} />}
+                        </View>
+
+                        <View style={adminChatStyles.messengerAvatarBox}>
+                          {avatarUri ? (
+                            <Image
+                              source={{ uri: avatarUri }}
+                              style={adminChatStyles.messengerAvatarImg}
                             />
+                          ) : isDirect ? (
+                            <View style={[adminChatStyles.messengerAvatarPlaceholder, { backgroundColor: colorScheme.bg }]}>
+                              <Text style={[adminChatStyles.recentGroupAvatarInitials, { color: colorScheme.text }]}>
+                                {getInitials(groupName)}
+                              </Text>
+                            </View>
+                          ) : (
+                            <View style={[adminChatStyles.messengerAvatarPlaceholder, { backgroundColor: isCompany ? '#E0F2FE' : '#F1F5F9' }]}>
+                              <MaterialCommunityIcons
+                                name={isCompany ? 'domain' : 'account-group'}
+                                size={24}
+                                color="#102739"
+                              />
+                            </View>
+                          )}
+
+                          {isDirect && isUserOnline && (
+                            <View style={adminChatStyles.messengerOnlineDot} />
+                          )}
+                        </View>
+
+                        <View style={adminChatStyles.recentGroupInfo}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                            {isPinned && (
+                              <MaterialCommunityIcons name="pin" size={14} color="#F59E0B" />
+                            )}
+                            <Text
+                              style={[
+                                adminChatStyles.messengerRowTitle,
+                                unreadCount > 0 && { fontWeight: '700', color: '#0F172A' },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {groupName}
+                            </Text>
+                            {isMuted && (
+                              <MaterialCommunityIcons name="bell-off-outline" size={14} color="#94A3B8" />
+                            )}
                           </View>
-                        )}
-
-                        {isDirect && isUserOnline && (
-                          <View style={adminChatStyles.recentGroupOnlineDot} />
-                        )}
-                      </View>
-
-                      <View style={adminChatStyles.recentGroupInfo}>
-                        <Text style={adminChatStyles.recentGroupName} numberOfLines={1}>
-                          {groupName}
-                        </Text>
-                        <Text style={adminChatStyles.recentGroupSub} numberOfLines={1}>
-                          {lastMsgText}
-                        </Text>
-                      </View>
-
-                      {unreadCount > 0 && (
-                        <View style={adminChatStyles.unreadBadge}>
-                          <Text style={adminChatStyles.unreadBadgeText}>
-                            {unreadCount > 99 ? '99+' : unreadCount}
+                          <Text
+                            style={[
+                              adminChatStyles.messengerRowSub,
+                              unreadCount > 0 && { fontWeight: '600', color: '#0F172A' },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {unreadCount > 1 && !lastMsgText.includes('tin nhắn')
+                              ? `${unreadCount} tin nhắn mới • ${lastMsgText}`
+                              : lastMsgText}
                           </Text>
                         </View>
-                      )}
 
-                      {(isDirect || group.type === 'CUSTOM') ? (
-                        <TouchableOpacity
-                          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                          onPress={(e) => {
-                            e.stopPropagation?.();
-                            handlePromptDeleteConversation(group, groupName);
-                          }}
-                          style={{ padding: 4, marginLeft: 4 }}
-                          accessibilityLabel="Xóa đoạn chat"
-                        >
-                          <MaterialCommunityIcons name="trash-can-outline" size={19} color="#94A3B8" />
-                        </TouchableOpacity>
-                      ) : (
-                        <MaterialCommunityIcons name="chevron-right" size={20} color="#94A3B8" />
-                      )}
-                    </TouchableOpacity>
+                        <View style={adminChatStyles.messengerRightMeta}>
+                          <Text
+                            style={[
+                              adminChatStyles.messengerTimeText,
+                              unreadCount > 0 && { color: '#0084FF', fontWeight: '600' },
+                            ]}
+                          >
+                            {formatShortChatTime(lastMsg?.createdAt || group.updatedAt)}
+                          </Text>
+                          {unreadCount > 0 && (
+                            <View style={adminChatStyles.messengerUnreadPill}>
+                              <Text style={adminChatStyles.unreadBadgeText}>
+                                {unreadCount > 99 ? '99+' : unreadCount}
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                      </TouchableOpacity>
+                    </SwipeableChatRow>
                   );
                 })
               ) : !groups.isLoading ? (
                 <EmptyState
-                  title="Chưa có nhóm chat"
-                  message={scope === 'all' ? 'Chưa có nhóm chat nào trong hệ thống' : 'Bạn chưa tham gia nhóm chat nào'}
+                  title="Chưa có đoạn chat"
+                  message="Không có cuộc trò chuyện nào khớp với bộ lọc hiện tại."
                 />
               ) : null}
-            </View>
-          </View>
-        </ScrollView>
-      </View>
+        </View>
+      </ScrollView>
 
       {/* ── Modal: Tạo nhóm Chat Mới (Admin - Movie Legend) ── */}
       <Modal
@@ -1253,6 +1408,10 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
   const sendMessage = useSendMessage(groupId);
   const deleteMessage = useDeleteMessage(groupId);
   const deleteConversationMutation = useDeleteConversation();
+  const pinnedMessagesQuery = usePinnedMessages(groupId);
+  const togglePinMutation = useTogglePinMessage(groupId);
+  const pinnedItems = pinnedMessagesQuery.data?.items ?? [];
+  const latestPinned = pinnedItems[0];
   const markAsRead = useMarkGroupAsRead();
   const myGroups = useChatGroups();
   const allGroups = useAllChatGroups();
@@ -1404,6 +1563,7 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
   const [showMentions, setShowMentions] = useState(false);
   const [mentionQuery, setMentionQuery] = useState('');
   const [showGroupInfoModal, setShowGroupInfoModal] = useState(false);
+  const [groupInfoInitialTab, setGroupInfoInitialTab] = useState<'MAIN' | 'PINNED'>('MAIN');
 
   const filteredMentionItems = useMemo(() => {
     const normalizeText = (s: string) =>
@@ -1995,120 +2155,197 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
           {/* Watermark in chìm họ tên người dùng đặt ở lớp nền dưới cùng */}
           <ChatWatermark />
 
-          {/* Header */}
-          <View
-            style={[
-              adminChatStyles.roomHeaderWrap,
-              { paddingTop: Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20) + 6 },
-              roomTheme.key !== 'default' && { backgroundColor: roomTheme.accentColor },
-            ]}
-          >
-            <TouchableOpacity onPress={() => router.back()} style={adminChatStyles.roomBackBtn} hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}>
-              <MaterialCommunityIcons name="chevron-left" size={28} color="#FFFFFF" />
-            </TouchableOpacity>
+          {/* Header (Messenger Style: White on default theme, themed color when customized) */}
+          {(() => {
+            const isDefaultRoomTheme = roomTheme.key === 'default' && !roomBackgroundUrl;
+            const headerFgColor = isDefaultRoomTheme ? '#0F172A' : '#FFFFFF';
+            const headerSubColor = isDefaultRoomTheme ? '#64748B' : 'rgba(255,255,255,0.82)';
+            const headerActionColor = isDefaultRoomTheme ? '#0084FF' : '#FFFFFF';
+            const isOtherOnline =
+              currentGroup?.type === 'DIRECT' && otherUserId
+                ? getRoomUserPresence(otherUserId).isOnline
+                : false;
 
-            <TouchableOpacity
-              onPress={() => setShowGroupInfoModal(true)}
-              activeOpacity={0.75}
-              style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}
-            >
-              <View style={adminChatStyles.roomAvatarCircle}>
-                {otherUserAvatar ? (
-                  <Image
-                    source={{ uri: otherUserAvatar }}
-                    style={{ width: 38, height: 38, borderRadius: 19 }}
-                  />
-                ) : (currentGroup as any)?.avatarUrl ? (
-                  <Image
-                    source={{ uri: resolveImageUrl((currentGroup as any).avatarUrl) || undefined }}
-                    style={{ width: 38, height: 38, borderRadius: 19 }}
-                  />
-                ) : currentGroup?.type === 'DIRECT' ? (
-                  <View style={[adminChatStyles.roomAvatarCircle, { backgroundColor: getAvatarColor((decodeURIComponent(groupName || '') || currentGroup?.name || 'User').replace('NV000001', 'Admin')).bg }]}>
-                    <Text style={{ fontSize: 13, fontWeight: '700', color: getAvatarColor((decodeURIComponent(groupName || '') || currentGroup?.name || 'User').replace('NV000001', 'Admin')).text }}>
-                      {getInitials((decodeURIComponent(groupName || '') || currentGroup?.name || 'User').replace('NV000001', 'Admin'))}
-                    </Text>
-                  </View>
-                ) : (
-                  <MaterialCommunityIcons
-                    name="account-group"
-                    size={20}
-                    color="#102739"
-                  />
-                )}
-              </View>
+            return (
+              <View
+                style={[
+                  adminChatStyles.roomHeaderWrap,
+                  { paddingTop: Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20) + 6 },
+                  isDefaultRoomTheme
+                    ? {
+                        backgroundColor: '#FFFFFF',
+                        borderBottomWidth: StyleSheet.hairlineWidth,
+                        borderBottomColor: '#E2E8F0',
+                      }
+                    : { backgroundColor: roomTheme.accentColor },
+                ]}
+              >
+                <StatusBar
+                  barStyle={isDefaultRoomTheme ? 'dark-content' : 'light-content'}
+                  backgroundColor={isDefaultRoomTheme ? '#FFFFFF' : roomTheme.accentColor}
+                  translucent={false}
+                />
+                <TouchableOpacity
+                  onPress={() => router.back()}
+                  style={adminChatStyles.roomBackBtn}
+                  hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+                >
+                  <MaterialCommunityIcons name="chevron-left" size={30} color={headerActionColor} />
+                </TouchableOpacity>
 
-              <View style={adminChatStyles.roomHeaderInfo}>
-                <Text style={adminChatStyles.roomHeaderTitle} numberOfLines={1}>
-                  {(decodeURIComponent(groupName || '') || currentGroup?.name || 'Nhóm chat').replace('NV000001', 'Admin')}
-                </Text>
-                {currentGroup?.type === 'DIRECT' && otherUserId ? (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                    {getRoomUserPresence(otherUserId).isOnline ? (
-                      <>
-                        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#22C55E' }} />
-                        <Text style={[adminChatStyles.roomHeaderSubtitle, { color: '#4ADE80', fontWeight: '600' }]} numberOfLines={1}>
-                          Đang hoạt động
-                        </Text>
-                      </>
-                    ) : (
-                      <Text style={adminChatStyles.roomHeaderSubtitle} numberOfLines={1}>
-                        {formatRoomUserPresence(otherUserId) || `${sortedMessages.length} tin nhắn`}
-                      </Text>
-                    )}
-                  </View>
-                ) : (
-                  (() => {
-                    const memberCount = availableMembers.length || (currentGroup as any)?._count?.members || 0;
-                    const onlineCount = availableMembers.filter((m: any) => getRoomUserPresence(m.id).isOnline).length;
-                    return (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                        {onlineCount > 0 && (
-                          <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#22C55E' }} />
-                        )}
-                        <Text style={adminChatStyles.roomHeaderSubtitle} numberOfLines={1}>
-                          {memberCount} thành viên{onlineCount > 0 ? ` • ${onlineCount} đang hoạt động` : ''}
+                <TouchableOpacity
+                  onPress={() => {
+                    setGroupInfoInitialTab('MAIN');
+                    setShowGroupInfoModal(true);
+                  }}
+                  activeOpacity={0.75}
+                  style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}
+                >
+                  <View style={[adminChatStyles.roomAvatarCircle, { position: 'relative', overflow: 'visible' }]}>
+                    {otherUserAvatar ? (
+                      <Image
+                        source={{ uri: otherUserAvatar }}
+                        style={{ width: 38, height: 38, borderRadius: 19 }}
+                      />
+                    ) : (currentGroup as any)?.avatarUrl ? (
+                      <Image
+                        source={{ uri: resolveImageUrl((currentGroup as any).avatarUrl) || undefined }}
+                        style={{ width: 38, height: 38, borderRadius: 19 }}
+                      />
+                    ) : currentGroup?.type === 'DIRECT' ? (
+                      <View
+                        style={[
+                          adminChatStyles.roomAvatarCircle,
+                          {
+                            marginRight: 0,
+                            backgroundColor: getAvatarColor(
+                              (decodeURIComponent(groupName || '') || currentGroup?.name || 'User').replace(
+                                'NV000001',
+                                'Admin',
+                              ),
+                            ).bg,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 13,
+                            fontWeight: '700',
+                            color: getAvatarColor(
+                              (decodeURIComponent(groupName || '') || currentGroup?.name || 'User').replace(
+                                'NV000001',
+                                'Admin',
+                              ),
+                            ).text,
+                          }}
+                        >
+                          {getInitials(
+                            (decodeURIComponent(groupName || '') || currentGroup?.name || 'User').replace(
+                              'NV000001',
+                              'Admin',
+                            ),
+                          )}
                         </Text>
                       </View>
-                    );
-                  })()
-                )}
+                    ) : (
+                      <MaterialCommunityIcons name="account-group" size={20} color="#102739" />
+                    )}
+                    {isOtherOnline && (
+                      <View
+                        style={{
+                          position: 'absolute',
+                          bottom: -1,
+                          right: -1,
+                          width: 12,
+                          height: 12,
+                          borderRadius: 6,
+                          backgroundColor: '#22C55E',
+                          borderWidth: 2,
+                          borderColor: isDefaultRoomTheme ? '#FFFFFF' : roomTheme.accentColor,
+                        }}
+                      />
+                    )}
+                  </View>
+
+                  <View style={adminChatStyles.roomHeaderInfo}>
+                    <Text
+                      style={[adminChatStyles.roomHeaderTitle, { color: headerFgColor }]}
+                      numberOfLines={1}
+                    >
+                      {(decodeURIComponent(groupName || '') || currentGroup?.name || 'Nhóm chat').replace(
+                        'NV000001',
+                        'Admin',
+                      )}
+                    </Text>
+                    {currentGroup?.type === 'DIRECT' && otherUserId ? (
+                      <Text
+                        style={[
+                          adminChatStyles.roomHeaderSubtitle,
+                          { color: headerSubColor },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {isOtherOnline
+                          ? 'Đang hoạt động'
+                          : formatRoomUserPresence(otherUserId) || `${sortedMessages.length} tin nhắn`}
+                      </Text>
+                    ) : (
+                      (() => {
+                        const memberCount = availableMembers.length || (currentGroup as any)?._count?.members || 0;
+                        const onlineCount = availableMembers.filter((m: any) =>
+                          getRoomUserPresence(m.id).isOnline,
+                        ).length;
+                        return (
+                          <Text
+                            style={[adminChatStyles.roomHeaderSubtitle, { color: headerSubColor }]}
+                            numberOfLines={1}
+                          >
+                            {memberCount} thành viên{onlineCount > 0 ? ` • ${onlineCount} đang hoạt động` : ''}
+                          </Text>
+                        );
+                      })()
+                    )}
+                  </View>
+                </TouchableOpacity>
+
+                <View style={adminChatStyles.roomHeaderRightActions}>
+                  <TouchableOpacity
+                    onPress={() => {
+                      const targetUserId =
+                        currentGroup?.otherUserId ||
+                        (currentGroup?.type === 'DIRECT'
+                          ? currentGroup?.members?.find((m: any) => m.userId !== user?.id)?.userId
+                          : undefined);
+                      if (currentGroup?.type === 'DIRECT' && targetUserId) {
+                        initiateCall(
+                          targetUserId,
+                          currentGroup.name || 'Người dùng',
+                          currentGroup.otherUserAvatar,
+                        );
+                      } else {
+                        setIsCallModalVisible(true);
+                      }
+                    }}
+                    style={adminChatStyles.roomActionIconBtn}
+                    hitSlop={8}
+                  >
+                    <MaterialCommunityIcons name="phone" size={22} color={headerActionColor} />
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={() => {
+                      setGroupInfoInitialTab('MAIN');
+                      setShowGroupInfoModal(true);
+                    }}
+                    style={adminChatStyles.roomActionIconBtn}
+                    hitSlop={8}
+                  >
+                    <MaterialCommunityIcons name="information" size={22} color={headerActionColor} />
+                  </TouchableOpacity>
+                </View>
               </View>
-            </TouchableOpacity>
-
-            <View style={adminChatStyles.roomHeaderRightActions}>
-              <TouchableOpacity
-                onPress={() => {
-                  const targetUserId = currentGroup?.otherUserId || (currentGroup?.type === 'DIRECT' ? currentGroup?.members?.find((m: any) => m.userId !== user?.id)?.userId : undefined);
-                  if (currentGroup?.type === 'DIRECT' && targetUserId) {
-                    initiateCall(targetUserId, currentGroup.name || 'Người dùng', currentGroup.otherUserAvatar);
-                  } else {
-                    setIsCallModalVisible(true);
-                  }
-                }}
-                style={adminChatStyles.roomActionIconBtn}
-                hitSlop={8}
-              >
-                <MaterialCommunityIcons name="phone-outline" size={22} color="#FFFFFF" />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => setShowGroupInfoModal(true)}
-                style={adminChatStyles.roomActionIconBtn}
-                hitSlop={8}
-              >
-                <MaterialCommunityIcons name="information-outline" size={22} color="#FFFFFF" />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => setRoomMenuVisible(true)}
-                style={adminChatStyles.roomActionIconBtn}
-                hitSlop={8}
-              >
-                <MaterialCommunityIcons name="dots-horizontal" size={24} color="#FFFFFF" />
-              </TouchableOpacity>
-            </View>
-          </View>
+            );
+          })()}
 
           <GroupInfoModal
             visible={showGroupInfoModal}
@@ -2116,12 +2353,69 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
             groupId={groupId}
             groupName={(decodeURIComponent(groupName || '') || currentGroup?.name || 'Nhóm chat').replace('NV000001', 'Admin')}
             groupType={currentGroup?.type}
-            groupAvatarUrl={(currentGroup as any)?.avatarUrl}
+            groupAvatarUrl={
+              currentGroup?.type === 'DIRECT'
+                ? otherUserAvatar || (currentGroup as any)?.avatarUrl
+                : (currentGroup as any)?.avatarUrl
+            }
             groupThemeKey={(currentGroup as any)?.themeKey}
             groupBackgroundUrl={(currentGroup as any)?.backgroundUrl}
             members={availableMembers}
             messages={sortedMessages}
+            initialSubView={groupInfoInitialTab}
+            onJumpToMessage={(msgId) => {
+              const targetIndex = sortedMessages.findIndex((m: any) => m.id === msgId);
+              if (targetIndex !== -1 && flatListRef.current) {
+                try {
+                  flatListRef.current.scrollToIndex({ index: targetIndex, animated: true, viewPosition: 0.5 });
+                } catch {
+                  try {
+                    flatListRef.current.scrollToOffset({ offset: targetIndex * 70, animated: true });
+                  } catch {}
+                }
+                setHighlightedMessageId(msgId);
+                setTimeout(() => {
+                  setHighlightedMessageId((prev) => (prev === msgId ? null : prev));
+                }, 2000);
+              }
+            }}
           />
+
+          {/* Pinned Message Banner */}
+          {latestPinned && (
+            <Pressable
+              style={styles.pinnedBannerBar}
+              onPress={() => {
+                setGroupInfoInitialTab('PINNED');
+                setShowGroupInfoModal(true);
+              }}
+            >
+              <View style={styles.pinnedBannerIconWrap}>
+                <MaterialCommunityIcons name="pin" size={16} color="#0084FF" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.pinnedBannerTitle}>
+                  Tin nhắn đã ghim{pinnedItems.length > 1 ? ` (${pinnedItems.length})` : ''}
+                </Text>
+                <Text style={styles.pinnedBannerPreview} numberOfLines={1}>
+                  {latestPinned.sender?.profile?.fullName
+                    ? `${latestPinned.sender.profile.fullName}: `
+                    : ''}
+                  {latestPinned.content || (latestPinned.fileType === 'IMAGE' ? '[Hình ảnh]' : '[Tệp đính kèm]')}
+                </Text>
+              </View>
+              <Pressable
+                hitSlop={10}
+                onPress={(e) => {
+                  e.stopPropagation?.();
+                  togglePinMutation.mutate(latestPinned.id);
+                }}
+                style={{ padding: 4 }}
+              >
+                <MaterialCommunityIcons name="close" size={18} color="#94A3B8" />
+              </Pressable>
+            </Pressable>
+          )}
 
           {/* Messages */}
           <FlatList
@@ -2135,53 +2429,79 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
             keyboardShouldPersistTaps="handled"
             refreshing={messages.isRefetching}
             onRefresh={() => void messages.refetch()}
-            ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
+            ItemSeparatorComponent={() => <View style={{ height: 2 }} />}
             renderItem={({ item: msg, index }) => {
               if (!msg) return null;
               const isMine = Boolean(user?.id && (msg.sender?.id === user.id || msg.senderId === user.id));
+              const senderId = msg.sender?.id || msg.senderId;
               const senderName = msg.sender?.profile?.fullName ?? (msg.sender?.userCode === 'NV000001' ? 'Admin' : msg.sender?.userCode) ?? 'User';
               const isRecalled = msg.content === 'Tin nhắn đã bị thu hồi';
 
-              // Date separator pill logic (Template match)
-              const isNewDay = (() => {
-                if (index === sortedMessages.length - 1) return true;
-                const olderMsg = sortedMessages[index + 1];
-                if (!olderMsg?.createdAt || !msg?.createdAt) return false;
-                const d1 = new Date(msg.createdAt).toDateString();
-                const d2 = new Date(olderMsg.createdAt).toDateString();
-                return d1 !== d2;
-              })();
+              const olderMsg = sortedMessages[index + 1];
+              const newerMsg = sortedMessages[index - 1];
+              const olderSenderId = olderMsg?.sender?.id || olderMsg?.senderId;
+              const newerSenderId = newerMsg?.sender?.id || newerMsg?.senderId;
+              const msgMs = msg?.createdAt ? new Date(msg.createdAt).getTime() : 0;
+              const olderMs = olderMsg?.createdAt ? new Date(olderMsg.createdAt).getTime() : 0;
+              const newerMs = newerMsg?.createdAt ? new Date(newerMsg.createdAt).getTime() : 0;
+
+              const showTimeDivider =
+                index === sortedMessages.length - 1 ||
+                !olderMsg?.createdAt ||
+                Math.abs(msgMs - olderMs) > 15 * 60 * 1000;
+
+              const sameAsPrevOlder =
+                !showTimeDivider &&
+                olderSenderId === senderId &&
+                Math.abs(msgMs - olderMs) < 5 * 60 * 1000;
+              const sameAsNextNewer =
+                Boolean(newerMsg) &&
+                newerSenderId === senderId &&
+                Math.abs(newerMs - msgMs) < 5 * 60 * 1000;
+
+              const formatTimeDivider = (iso?: string) => {
+                if (!iso) return '';
+                const d = new Date(iso);
+                if (Number.isNaN(d.getTime())) return '';
+                const timeStr = d.toLocaleTimeString('vi-VN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: false,
+                });
+                const now = new Date();
+                if (d.toDateString() === now.toDateString()) return timeStr;
+                return `${timeStr} ${d.getDate()} THG ${d.getMonth() + 1}`;
+              };
 
               if (isRecalled) {
                 return (
                   <View style={{ width: '100%' }}>
-                    {isNewDay && (
+                    {showTimeDivider && (
                       <View style={adminChatStyles.dateSeparatorWrap}>
-                        <View style={adminChatStyles.dateSeparatorPill}>
-                          <Text style={adminChatStyles.dateSeparatorText}>{timeAgo(msg.createdAt)}</Text>
-                        </View>
+                        <Text style={styles.messengerTimeDivider}>{formatTimeDivider(msg.createdAt)}</Text>
                       </View>
                     )}
-                    <View style={[styles.messageRow, isMine && styles.messageRowMine, Platform.OS === 'web' && { transform: [{ scaleY: -1 }] }]}>
+                    <View style={[styles.messageRow, isMine && styles.messageRowMine, !sameAsPrevOlder && { marginTop: 6 }, Platform.OS === 'web' && { transform: [{ scaleY: -1 }] }]}>
                       {!isMine && (
-                        <View style={[styles.messageBubbleAvatar, { backgroundColor: '#DBEAFE' }]}>
-                          {msg.sender?.profile?.avatarUrl ? (
-                            <Image source={{ uri: msg.sender.profile.avatarUrl }} style={{ width: '100%', height: '100%', borderRadius: 100 }} />
-                          ) : (
-                            <Text style={[styles.messageBubbleAvatarText, { color: '#102739' }]}>
-                              {getInitials(senderName || 'U')}
-                            </Text>
-                          )}
-                        </View>
+                        !sameAsNextNewer ? (
+                          <View style={[styles.messageBubbleAvatar, { backgroundColor: '#DBEAFE' }]}>
+                            {msg.sender?.profile?.avatarUrl ? (
+                              <Image source={{ uri: msg.sender.profile.avatarUrl }} style={{ width: '100%', height: '100%', borderRadius: 100 }} />
+                            ) : (
+                              <Text style={[styles.messageBubbleAvatarText, { color: '#102739' }]}>
+                                {getInitials(senderName || 'U')}
+                              </Text>
+                            )}
+                          </View>
+                        ) : (
+                          <View style={{ width: 28 }} />
+                        )
                       )}
                       <View style={[styles.messageBubble, styles.recalledBubble, isMine ? styles.recalledBubbleMine : styles.recalledBubbleOther]}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                           <MaterialCommunityIcons name="undo-variant" size={15} color="#94A3B8" />
                           <Text style={styles.recalledText}>Tin nhắn đã bị thu hồi</Text>
                         </View>
-                        <Text style={[styles.messageTime, { color: '#94A3B8', marginTop: 2 }]}>
-                          {timeAgo(msg.createdAt)}
-                        </Text>
                       </View>
                     </View>
                   </View>
@@ -2192,11 +2512,9 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
 
               return (
                 <View style={{ width: '100%' }}>
-                  {isNewDay && (
+                  {showTimeDivider && (
                     <View style={adminChatStyles.dateSeparatorWrap}>
-                      <View style={adminChatStyles.dateSeparatorPill}>
-                        <Text style={adminChatStyles.dateSeparatorText}>{timeAgo(msg.createdAt)}</Text>
-                      </View>
+                      <Text style={styles.messengerTimeDivider}>{formatTimeDivider(msg.createdAt)}</Text>
                     </View>
                   )}
                   <Pressable
@@ -2217,23 +2535,39 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
                     <View style={[
                       styles.messageRow,
                       isMine && styles.messageRowMine,
+                      !sameAsPrevOlder && { marginTop: 6 },
                       hasReactions && { marginBottom: 12 },
                       Platform.OS === 'web' && { transform: [{ scaleY: -1 }] }
                     ]}>
                       {!isMine && (
-                        <View style={[styles.messageBubbleAvatar, { backgroundColor: '#DBEAFE' }]}>
-                          {msg.sender?.profile?.avatarUrl ? (
-                            <Image source={{ uri: msg.sender.profile.avatarUrl }} style={{ width: '100%', height: '100%', borderRadius: 100 }} />
-                          ) : (
-                            <Text style={[styles.messageBubbleAvatarText, { color: '#102739' }]}>
-                              {getInitials(senderName || 'U')}
-                            </Text>
-                          )}
-                        </View>
+                        !sameAsNextNewer ? (
+                          <View style={[styles.messageBubbleAvatar, { backgroundColor: '#DBEAFE' }]}>
+                            {msg.sender?.profile?.avatarUrl ? (
+                              <Image source={{ uri: msg.sender.profile.avatarUrl }} style={{ width: '100%', height: '100%', borderRadius: 100 }} />
+                            ) : (
+                              <Text style={[styles.messageBubbleAvatarText, { color: '#102739' }]}>
+                                {getInitials(senderName || 'U')}
+                              </Text>
+                            )}
+                          </View>
+                        ) : (
+                          <View style={{ width: 28 }} />
+                        )
                       )}
                   <View style={[
                     styles.messageBubble,
-                    isMine ? [styles.messageBubbleMine, { backgroundColor: roomTheme.myBubbleColor }] : styles.messageBubbleOther,
+                    isMine
+                      ? [
+                          styles.messageBubbleMine,
+                          { backgroundColor: roomTheme.myBubbleColor },
+                          sameAsPrevOlder && { borderTopRightRadius: 6 },
+                          sameAsNextNewer && { borderBottomRightRadius: 6 },
+                        ]
+                      : [
+                          styles.messageBubbleOther,
+                          sameAsPrevOlder && { borderTopLeftRadius: 6 },
+                          sameAsNextNewer && { borderBottomLeftRadius: 6 },
+                        ],
                     !!msg.replyTo && styles.messageBubbleWithReply,
                     msg.id === highlightedMessageId && (isMine ? styles.messageBubbleHighlightedMine : styles.messageBubbleHighlightedOther),
                     msg.fileUrl && msg.fileType === 'IMAGE' && !msg.content ? styles.messageBubbleImageOnly : {},
@@ -2241,7 +2575,7 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
                     Boolean((msg as any)._hasError) && { opacity: 0.8 },
                     (msg as any)._status === 'sending' && { opacity: 0.7 },
                   ]}>
-                    {!isMine && !msg.content?.startsWith('LOTTIE_STICKER:') && !msg.content?.startsWith('STATIC_STICKER:') && !msg.content?.startsWith('GIPHY_STICKER:') && (
+                    {!isMine && !sameAsPrevOlder && currentGroup?.type !== 'DIRECT' && !msg.content?.startsWith('LOTTIE_STICKER:') && !msg.content?.startsWith('STATIC_STICKER:') && !msg.content?.startsWith('GIPHY_STICKER:') && (
                       <Text style={[styles.messageSender, msg.fileUrl && msg.fileType === 'IMAGE' && !msg.content ? { paddingHorizontal: 16, paddingTop: 10 } : {}]}>{senderName}</Text>
                     )}
 
@@ -2491,14 +2825,13 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
                         resizeMode="contain"
                       />
                     )}
-                    <Text style={[
-                      styles.messageTime,
-                      isMine && styles.messageTimeMine,
-                      msg.fileUrl && msg.fileType === 'IMAGE' && !msg.content ? { position: 'absolute', bottom: 8, left: 10, backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 7, paddingVertical: 2.5, borderRadius: 10, color: '#fff' } : {},
-                      (msg.fileType === 'IMAGE_ALBUM' || msg.content?.startsWith('LOTTIE_STICKER:') || msg.content?.startsWith('STATIC_STICKER:') || msg.content?.startsWith('GIPHY_STICKER:')) ? { color: colors.muted } : {}
-                    ]}>
-                      {timeAgo(msg.createdAt)}
-                    </Text>
+                    {msg.fileUrl && msg.fileType === 'IMAGE' && !msg.content ? (
+                      <View style={{ position: 'absolute', bottom: 8, left: 10, backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 7, paddingVertical: 2.5, borderRadius: 10 }}>
+                        <Text style={{ fontSize: 10, color: '#fff', fontWeight: '600' }}>
+                          {new Date(msg.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })}
+                        </Text>
+                      </View>
+                    ) : null}
 
                     {/* Floating Reaction Badge attached to bubble */}
                     {!!msg.reactions && typeof msg.reactions === 'object' && Object.keys(msg.reactions).length > 0 && (() => {
@@ -2758,20 +3091,17 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
               </View>
             ) : (
               <>
-                <Pressable onPress={() => setIsStickerOpen(true)} style={styles.attachBtn}>
-                  <MaterialCommunityIcons name="emoticon-happy-outline" size={24} color="#64748B" />
-                </Pressable>
                 <Pressable onPress={pickImage} style={styles.attachBtn}>
-                  <MaterialCommunityIcons name="image-outline" size={24} color="#64748B" />
+                  <MaterialCommunityIcons name="image" size={23} color="#0084FF" />
                 </Pressable>
                 <Pressable onPress={() => void pickDocument()} style={styles.attachBtn}>
-                  <MaterialCommunityIcons name="paperclip" size={22} color="#64748B" />
+                  <MaterialCommunityIcons name="paperclip" size={22} color="#0084FF" />
                 </Pressable>
-                <View style={{ flex: 1 }}>
+                <View style={styles.messengerInputPill}>
                   <TextInput
-                    style={styles.chatInput}
-                    placeholder="Nhập tin nhắn..."
-                    placeholderTextColor={colors.muted}
+                    style={styles.messengerChatInput}
+                    placeholder="Nhắn tin"
+                    placeholderTextColor="#64748B"
                     value={text}
                     onChangeText={handleTextChange}
                     multiline
@@ -2779,13 +3109,21 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
                     onSubmitEditing={handleSend}
                     blurOnSubmit={false}
                   />
+                  <Pressable onPress={() => setIsStickerOpen(true)} hitSlop={8} style={{ paddingHorizontal: 6 }}>
+                    <MaterialCommunityIcons name="emoticon-happy-outline" size={22} color="#0084FF" />
+                  </Pressable>
+                  {!(text.trim().length > 0 || selectedImages.length > 0 || Boolean(selectedFile)) && (
+                    <TouchableOpacity onPress={startRecording} hitSlop={8} style={{ paddingRight: 4 }}>
+                      <MaterialCommunityIcons name="microphone-outline" size={22} color="#0084FF" />
+                    </TouchableOpacity>
+                  )}
                 </View>
 
-                {/* If user entered text or selected image/file -> Show Send Button; Otherwise show Mic Button */}
                 {text.trim().length > 0 || selectedImages.length > 0 || Boolean(selectedFile) ? (
                   <Pressable
                     style={[
                       styles.chatSendBtn,
+                      { backgroundColor: roomTheme.accentColor || '#0084FF' },
                       isUploading && styles.chatSendBtnDisabled,
                     ]}
                     onPress={handleSend}
@@ -2793,16 +3131,20 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
                   >
                     <MaterialCommunityIcons
                       name={isUploading ? 'loading' : 'send'}
-                      size={20}
+                      size={19}
                       color="#fff"
                     />
                   </Pressable>
                 ) : (
                   <TouchableOpacity
-                    style={styles.chatMicBtn}
-                    onPress={startRecording}
+                    style={styles.messengerLikeBtn}
+                    onPress={() =>
+                      sendMessage.mutate({
+                        content: '👍',
+                      })
+                    }
                   >
-                    <MaterialCommunityIcons name="microphone" size={22} color="#FFFFFF" />
+                    <MaterialCommunityIcons name="thumb-up" size={23} color="#0084FF" />
                   </TouchableOpacity>
                 )}
               </>
@@ -3054,6 +3396,38 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
                         <Ionicons name="paper-plane-outline" size={20} color="#111827" style={styles.messengerMenuIcon} />
                         <Text style={styles.messengerMenuLabel}>Chuyển tiếp</Text>
                       </TouchableOpacity>
+
+                      {/* Ghim / Bỏ ghim tin nhắn */}
+                      {targetMsg?.content !== 'Tin nhắn đã bị thu hồi' && !targetMsg?.id?.startsWith('temp-') && (() => {
+                        const isPinned = pinnedItems.some((p: any) => p.id === targetMsg.id);
+                        return (
+                          <TouchableOpacity
+                            style={styles.messengerMenuItem}
+                            onPress={() => {
+                              setActiveActionMessage(null);
+                              togglePinMutation.mutate(targetMsg.id, {
+                                onSuccess: () => {
+                                  Toast.show({
+                                    type: 'success',
+                                    text1: isPinned ? 'Đã bỏ ghim tin nhắn' : 'Đã ghim tin nhắn',
+                                  });
+                                },
+                              });
+                            }}
+                            activeOpacity={0.7}
+                          >
+                            <MaterialCommunityIcons
+                              name={isPinned ? 'pin-off-outline' : 'pin-outline'}
+                              size={20}
+                              color={isPinned ? '#F59E0B' : '#111827'}
+                              style={styles.messengerMenuIcon}
+                            />
+                            <Text style={styles.messengerMenuLabel}>
+                              {isPinned ? 'Bỏ ghim tin nhắn' : 'Ghim tin nhắn'}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })()}
 
                       {/* Sao chép (nếu có nội dung) */}
                       {!!targetMsg?.content &&
@@ -3880,6 +4254,203 @@ const adminChatStyles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
+  // Messenger List Screen Styles
+  messengerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    backgroundColor: '#FFFFFF',
+  },
+  messengerTitle: {
+    fontSize: 27,
+    fontWeight: '800',
+    color: '#0F172A',
+    letterSpacing: -0.4,
+  },
+  messengerHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  messengerIconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  messengerSearchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 16,
+    marginTop: 4,
+    marginBottom: 14,
+    paddingHorizontal: 14,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#F1F5F9',
+  },
+  messengerSearchInput: {
+    flex: 1,
+    fontSize: 15,
+    color: '#0F172A',
+    paddingVertical: 0,
+  },
+  messengerStoriesRow: {
+    paddingHorizontal: 16,
+    gap: 14,
+    paddingBottom: 14,
+  },
+  storyTile: {
+    alignItems: 'center',
+    width: 64,
+  },
+  storyAddCircle: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+  },
+  storyAvatarWrap: {
+    position: 'relative',
+    marginBottom: 6,
+  },
+  storyAvatarImg: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#E2E8F0',
+  },
+  storyOnlineDot: {
+    position: 'absolute',
+    bottom: 1,
+    right: 1,
+    width: 15,
+    height: 15,
+    borderRadius: 7.5,
+    backgroundColor: '#22C55E',
+    borderWidth: 2.5,
+    borderColor: '#FFFFFF',
+  },
+  storyName: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: '#334155',
+    textAlign: 'center',
+    width: '100%',
+  },
+  filterPillsRow: {
+    paddingHorizontal: 16,
+    gap: 8,
+    paddingBottom: 10,
+  },
+  filterPillBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: '#F1F5F9',
+  },
+  filterPillBtnActive: {
+    backgroundColor: '#E0F2FE',
+  },
+  filterPillText: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  filterPillTextActive: {
+    color: '#0084FF',
+  },
+  messengerListWrap: {
+    paddingTop: 4,
+  },
+  messengerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingLeft: 8,
+    paddingRight: 16,
+    gap: 10,
+  },
+  unreadDotSlot: {
+    width: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  unreadBlueDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#0084FF',
+  },
+  messengerAvatarBox: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    position: 'relative',
+  },
+  messengerAvatarImg: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: '#E2E8F0',
+  },
+  messengerAvatarPlaceholder: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  messengerOnlineDot: {
+    position: 'absolute',
+    bottom: 1,
+    right: 1,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: '#22C55E',
+    borderWidth: 2.5,
+    borderColor: '#FFFFFF',
+  },
+  messengerRowTitle: {
+    fontSize: 15.5,
+    fontWeight: '600',
+    color: '#0F172A',
+  },
+  messengerRowSub: {
+    fontSize: 13.5,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  messengerRightMeta: {
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    gap: 4,
+    marginLeft: 4,
+  },
+  messengerTimeText: {
+    fontSize: 12.5,
+    color: '#94A3B8',
+  },
+  messengerUnreadPill: {
+    backgroundColor: '#0084FF',
+    borderRadius: 10,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 
   /* Modal: Tạo nhóm chat */
   modalHeaderWrap: {
@@ -4251,14 +4822,22 @@ const styles = StyleSheet.create({
 
   messageBubble: {
     maxWidth: '75%',
-    borderRadius: 16,
+    borderRadius: 20,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 9,
     zIndex: 2,
   },
   messageBubbleMine: {
-    backgroundColor: '#102739',
-    borderBottomRightRadius: 4,
+    backgroundColor: '#0084FF',
+  },
+  messageBubbleOther: {
+    backgroundColor: '#F1F5F9',
+  },
+  messengerTimeDivider: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: '#64748B',
+    textAlign: 'center',
   },
   fileAttachmentCard: {
     flexDirection: 'row',
@@ -4284,17 +4863,6 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: '#64748B',
     marginTop: 2,
-  },
-  messageBubbleOther: {
-    backgroundColor: '#FFFFFF',
-    borderBottomLeftRadius: 4,
-    borderWidth: 1,
-    borderColor: '#F1F5F9',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-    elevation: 1,
   },
 
   messageSender: {
@@ -4379,15 +4947,67 @@ const styles = StyleSheet.create({
   // Input
   chatInputRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: 8,
-    paddingHorizontal: 12,
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
     paddingTop: 8,
     backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: '#E2E8F0',
     zIndex: 5,
-    elevation: 3,
+  },
+  messengerInputPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 22,
+    paddingLeft: 14,
+    paddingRight: 8,
+    minHeight: 40,
+    maxHeight: 110,
+  },
+  messengerChatInput: {
+    flex: 1,
+    fontSize: 15,
+    color: '#0F172A',
+    paddingVertical: 8,
+    textAlignVertical: 'center',
+  },
+  messengerLikeBtn: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pinnedBannerBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#E2E8F0',
+    zIndex: 4,
+  },
+  pinnedBannerIconWrap: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#E0F2FE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pinnedBannerTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0084FF',
+  },
+  pinnedBannerPreview: {
+    fontSize: 13,
+    color: '#334155',
+    marginTop: 1,
   },
   chatInput: {
     backgroundColor: '#F1F5F9',

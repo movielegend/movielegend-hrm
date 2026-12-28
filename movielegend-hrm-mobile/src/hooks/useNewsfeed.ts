@@ -123,8 +123,21 @@ export function useDeletePost() {
 export function useAddComment() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ postId, content, parentId }: { postId: string; content: string; parentId?: string }) =>
-      commentPost(postId, content, parentId),
+    mutationFn: ({
+      postId,
+      content,
+      parentId,
+      mentions,
+      mentionAll,
+      mentionDepartment,
+    }: {
+      postId: string;
+      content: string;
+      parentId?: string;
+      mentions?: string[];
+      mentionAll?: boolean;
+      mentionDepartment?: boolean;
+    }) => commentPost(postId, content, parentId, { mentions, mentionAll, mentionDepartment }),
     onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({ queryKey: newsfeedKeys.all });
       void queryClient.invalidateQueries({ queryKey: ['newsfeed', variables.postId] });

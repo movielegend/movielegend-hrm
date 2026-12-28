@@ -53,7 +53,7 @@ export class NewsfeedController {
   @ApiOperation({ summary: 'Bình luận vào bài đăng' })
   @Post(':id/comments')
   addComment(@Param('id') id: string, @Body() dto: CreateCommentDto, @CurrentUser() user: AuthenticatedUser) {
-    return this.newsfeedService.addComment(user.userId, id, dto);
+    return this.newsfeedService.addComment(user.userId, id, dto, user);
   }
 
   @ApiOperation({ summary: 'Thả icon cảm xúc vào bình luận' })

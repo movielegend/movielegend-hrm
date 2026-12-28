@@ -193,8 +193,30 @@ export async function addGroupMembersApi(groupId: string, userIds: string[]) {
   return unwrapData(response);
 }
 
-export async function leaveChatGroupApi(groupId: string) {
-  const response = await apiClient.post<ApiResponse<{ success: boolean }>>(`/chat/groups/${groupId}/leave`);
+export async function removeGroupMemberApi(groupId: string, memberId: string) {
+  const response = await apiClient.delete<ApiResponse<{ success: boolean }>>(
+    `/chat/groups/${groupId}/members/${memberId}`,
+  );
+  return unwrapData(response);
+}
+
+export async function updateGroupMemberRoleApi(
+  groupId: string,
+  memberId: string,
+  role: 'ADMIN' | 'MEMBER',
+) {
+  const response = await apiClient.patch<ApiResponse<{ success: boolean; userId: string; role: 'ADMIN' | 'MEMBER' }>>(
+    `/chat/groups/${groupId}/members/${memberId}/role`,
+    { role },
+  );
+  return unwrapData(response);
+}
+
+export async function leaveChatGroupApi(groupId: string, newAdminId?: string) {
+  const response = await apiClient.post<ApiResponse<{ success: boolean }>>(
+    `/chat/groups/${groupId}/leave`,
+    newAdminId ? { newAdminId } : {},
+  );
   return unwrapData(response);
 }
 
