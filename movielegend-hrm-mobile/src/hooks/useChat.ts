@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { fetchMyChatGroups, fetchAllChatGroups, fetchChatMessages, sendChatMessage, createDirectChat, createCustomChat, markGroupAsRead, deleteChatMessage, reactChatMessage, fetchMessageReactionDetails, fetchMessageSeenDetails, deleteConversationApi, updateChatGroupApi, addGroupMembersApi, removeGroupMemberApi, updateGroupMemberRoleApi, leaveChatGroupApi, fetchGroupMediaApi, searchGroupMessagesApi, togglePinMessageApi, fetchPinnedMessagesApi, toggleMuteGroupApi, fetchGroupSettingsApi, type SendMessagePayload } from '../api/chat.api';
+import { fetchMyChatGroups, fetchAllChatGroups, fetchChatMessages, sendChatMessage, createDirectChat, createCustomChat, markGroupAsRead, deleteChatMessage, reactChatMessage, fetchMessageReactionDetails, fetchMessageSeenDetails, deleteConversationApi, updateChatGroupApi, addGroupMembersApi, removeGroupMemberApi, updateGroupMemberRoleApi, transferGroupOwnershipApi, leaveChatGroupApi, fetchGroupMediaApi, searchGroupMessagesApi, togglePinMessageApi, fetchPinnedMessagesApi, toggleMuteGroupApi, fetchGroupSettingsApi, type SendMessagePayload } from '../api/chat.api';
 import { chatKeys } from '../constants/queryKeys';
 
 export function useChatGroups() {
@@ -461,6 +461,16 @@ export function useUpdateGroupMemberRole(groupId: string) {
   return useMutation({
     mutationFn: ({ memberId, role }: { memberId: string; role: 'ADMIN' | 'MEMBER' }) =>
       updateGroupMemberRoleApi(groupId, memberId, role),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'groups', groupId, 'members'] });
+    },
+  });
+}
+
+export function useTransferGroupOwnership(groupId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (newOwnerId: string) => transferGroupOwnershipApi(groupId, newOwnerId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['chat', 'groups', groupId, 'members'] });
     },

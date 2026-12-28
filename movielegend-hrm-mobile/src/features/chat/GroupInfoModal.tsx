@@ -32,6 +32,7 @@ import {
   useRemoveGroupMember,
   useToggleMuteGroup,
   useTogglePinMessage,
+  useTransferGroupOwnership,
   useUpdateChatGroup,
   useUpdateGroupMemberRole,
 } from '../../hooks/useChat';
@@ -118,6 +119,8 @@ export function GroupInfoModal({
 
   const [selectedAddIds, setSelectedAddIds] = useState<string[]>([]);
   const [addSearch, setAddSearch] = useState('');
+  const [memberSearch, setMemberSearch] = useState('');
+  const [memberRoleFilter, setMemberRoleFilter] = useState<'ALL' | 'ADMIN' | 'MEMBER'>('ALL');
 
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupMemberIds, setNewGroupMemberIds] = useState<string[]>([]);
@@ -137,6 +140,7 @@ export function GroupInfoModal({
   const addMembersMutation = useAddGroupMembers(groupId);
   const removeMemberMutation = useRemoveGroupMember(groupId);
   const updateMemberRoleMutation = useUpdateGroupMemberRole(groupId);
+  const transferOwnershipMutation = useTransferGroupOwnership(groupId);
   const leaveGroupMutation = useLeaveChatGroup(groupId);
   const toggleMuteMutation = useToggleMuteGroup(groupId);
   const togglePinMutation = useTogglePinMessage(groupId);
@@ -175,6 +179,27 @@ export function GroupInfoModal({
     const me = resolvedMembers.find((m) => m.id === user.id);
     return Boolean(me && (me.role === 'ADMIN' || me.isCreator));
   }, [groupType, resolvedMembers, user?.id]);
+
+  const isCurrentUserCreator = useMemo(() => {
+    if (groupType !== 'CUSTOM' || !user?.id) return false;
+    const me = resolvedMembers.find((m) => m.id === user.id);
+    if (me?.isCreator) return true;
+    const hasExplicitCreator = resolvedMembers.some((m) => m.isCreator);
+    return !hasExplicitCreator && Boolean(me && me.role === 'ADMIN');
+  }, [groupType, resolvedMembers, user?.id]);
+
+  const filteredMembers = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    return resolvedMembers.filter((m) => {
+      if (memberRoleFilter === 'ADMIN' && m.role !== 'ADMIN' && !m.isCreator) return false;
+      if (memberRoleFilter === 'MEMBER' && (m.role === 'ADMIN' || m.isCreator)) return false;
+      if (!q) return true;
+      return (
+        m.fullName.toLowerCase().includes(q) ||
+        (m.userCode || '').toLowerCase().includes(q)
+      );
+    });
+  }, [resolvedMembers, memberSearch, memberRoleFilter]);
 
   const isDirect = groupType === 'DIRECT';
   const isMuted = Boolean(settingsQuery.data?.isMuted);
@@ -498,7 +523,7 @@ export function GroupInfoModal({
           }
         },
       });
-    } else if (!member.isCreator) {
+    } else if (!member.isCreator && isCurrentUserCreator) {
       actions.push({
         text: 'Gỡ quyền quản trị viên',
         onPress: async () => {
@@ -512,7 +537,33 @@ export function GroupInfoModal({
       });
     }
 
-    if (!member.isCreator) {
+    if (isCurrentUserCreator && !member.isCreator) {
+      actions.push({
+        text: 'Chuyển quyền trưởng nhóm',
+        onPress: () => {
+          CustomAlert.alert(
+            'Chuyển quyền trưởng nhóm',
+            `Chuyển quyền trưởng nhóm cho "${member.fullName}"? Bạn sẽ trở thành thành viên thường.`,
+            [
+              { text: 'Hủy', style: 'cancel' },
+              {
+                text: 'Chuyển quyền',
+                onPress: async () => {
+                  try {
+                    await transferOwnershipMutation.mutateAsync(member.id);
+                    CustomAlert.alert('Thành công', `Đã chuyển quyền trưởng nhóm cho ${member.fullName}.`);
+                  } catch (err: any) {
+                    CustomAlert.alert('Lỗi', err?.response?.data?.message || 'Không thể chuyển quyền trưởng nhóm');
+                  }
+                },
+              },
+            ],
+          );
+        },
+      });
+    }
+
+    if (!member.isCreator && (member.role !== 'ADMIN' || isCurrentUserCreator)) {
       actions.push({
         text: 'Xóa khỏi nhóm',
         style: 'destructive',
@@ -920,55 +971,111 @@ export function GroupInfoModal({
           </ScrollView>
         )}
 
-        {/* SubView: Full Members List */}
+        {/* SubView: Full Members List with Search & Role Filter */}
         {subView === 'MEMBERS' && (
-          <FlatList
-            data={resolvedMembers}
-            keyExtractor={(item) => item.id}
-            contentContainerStyle={styles.listPad}
-            renderItem={({ item }) => {
-              const uri = item.avatarUrl ? resolveFileUrl(item.avatarUrl) : null;
-              const isOnline = getStatus(item.id).isOnline;
-              const canManage =
-                groupType === 'CUSTOM' && isCurrentUserGroupAdmin && item.id !== user?.id && !item.isCreator;
-              return (
-                <Pressable
-                  style={styles.listRow}
-                  disabled={!canManage}
-                  onPress={() => handleOpenMemberActions(item)}
-                >
-                  <View style={styles.listAvatarBox}>
-                    {uri ? (
-                      <Image source={{ uri }} style={styles.listAvatarImg} />
-                    ) : (
-                      <View style={styles.listAvatarFallback}>
-                        <Text style={styles.memberAvatarInitials}>
-                          {renderInitials(item.fullName)}
-                        </Text>
-                      </View>
-                    )}
-                    {isOnline && <View style={styles.onlineDotSmall} />}
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={styles.listRowTitle}>{item.fullName}</Text>
-                      {groupType === 'CUSTOM' && (item.role === 'ADMIN' || item.isCreator) && (
-                        <View style={styles.groupAdminBadge}>
-                          <Text style={styles.groupAdminBadgeText}>Quản trị viên</Text>
+          <View style={{ flex: 1 }}>
+            <View style={styles.searchBarRow}>
+              <TextInput
+                style={styles.searchInput}
+                value={memberSearch}
+                onChangeText={setMemberSearch}
+                placeholder="Tìm kiếm / lọc thành viên..."
+                placeholderTextColor="#94A3B8"
+              />
+            </View>
+            {groupType === 'CUSTOM' && (
+              <View style={styles.tabRow}>
+                {(
+                  [
+                    { key: 'ALL', label: `Tất cả (${resolvedMembers.length})` },
+                    {
+                      key: 'ADMIN',
+                      label: `Quản trị (${resolvedMembers.filter((m) => m.role === 'ADMIN' || m.isCreator).length})`,
+                    },
+                    {
+                      key: 'MEMBER',
+                      label: `Thành viên (${resolvedMembers.filter((m) => m.role !== 'ADMIN' && !m.isCreator).length})`,
+                    },
+                  ] as const
+                ).map((f) => (
+                  <Pressable
+                    key={f.key}
+                    style={[styles.tabPill, memberRoleFilter === f.key && styles.tabPillActive]}
+                    onPress={() => setMemberRoleFilter(f.key)}
+                  >
+                    <Text
+                      style={[
+                        styles.tabPillText,
+                        memberRoleFilter === f.key && styles.tabPillTextActive,
+                      ]}
+                    >
+                      {f.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+            <FlatList
+              data={filteredMembers}
+              keyExtractor={(item) => item.id}
+              contentContainerStyle={styles.listPad}
+              ListEmptyComponent={
+                <Text style={styles.emptyHint}>Không tìm thấy thành viên phù hợp.</Text>
+              }
+              renderItem={({ item }) => {
+                const uri = item.avatarUrl ? resolveFileUrl(item.avatarUrl) : null;
+                const isOnline = getStatus(item.id).isOnline;
+                const canManage =
+                  groupType === 'CUSTOM' &&
+                  isCurrentUserGroupAdmin &&
+                  item.id !== user?.id &&
+                  !item.isCreator &&
+                  (item.role !== 'ADMIN' || isCurrentUserCreator);
+                return (
+                  <Pressable
+                    style={styles.listRow}
+                    disabled={!canManage}
+                    onPress={() => handleOpenMemberActions(item)}
+                  >
+                    <View style={styles.listAvatarBox}>
+                      {uri ? (
+                        <Image source={{ uri }} style={styles.listAvatarImg} />
+                      ) : (
+                        <View style={styles.listAvatarFallback}>
+                          <Text style={styles.memberAvatarInitials}>
+                            {renderInitials(item.fullName)}
+                          </Text>
                         </View>
                       )}
+                      {isOnline && <View style={styles.onlineDotSmall} />}
                     </View>
-                    <Text style={styles.listRowSub}>
-                      {isOnline ? 'Đang hoạt động' : item.userCode || 'Thành viên'}
-                    </Text>
-                  </View>
-                  {canManage && (
-                    <MaterialCommunityIcons name="dots-vertical" size={20} color="#64748B" />
-                  )}
-                </Pressable>
-              );
-            }}
-          />
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <Text style={styles.listRowTitle}>{item.fullName}</Text>
+                        {groupType === 'CUSTOM' && item.isCreator ? (
+                          <View style={[styles.groupAdminBadge, { backgroundColor: '#FEF3C7' }]}>
+                            <Text style={[styles.groupAdminBadgeText, { color: '#B45309' }]}>
+                              Trưởng nhóm
+                            </Text>
+                          </View>
+                        ) : groupType === 'CUSTOM' && item.role === 'ADMIN' ? (
+                          <View style={styles.groupAdminBadge}>
+                            <Text style={styles.groupAdminBadgeText}>Quản trị viên</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      <Text style={styles.listRowSub}>
+                        {isOnline ? 'Đang hoạt động' : item.userCode || 'Thành viên'}
+                      </Text>
+                    </View>
+                    {canManage && (
+                      <MaterialCommunityIcons name="dots-vertical" size={20} color="#64748B" />
+                    )}
+                  </Pressable>
+                );
+              }}
+            />
+          </View>
         )}
 
         {/* SubView: Transfer Group Admin before leaving */}

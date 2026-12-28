@@ -1316,6 +1316,18 @@ export class ChatService {
       throw new ForbiddenException('Không thể xóa người tạo nhóm khỏi đoạn chat');
     }
 
+    const targetMember = await this.prisma.chatGroupMember.findUnique({
+      where: { groupId_userId: { groupId, userId: targetUserId } },
+      select: { role: true },
+    });
+    if (!targetMember) {
+      throw new NotFoundException('Thành viên không tồn tại trong nhóm');
+    }
+    const isCreatorActor = Boolean(group.createdById && group.createdById === actor.userId);
+    if (targetMember.role === 'ADMIN' && !isCreatorActor) {
+      throw new ForbiddenException('Chỉ trưởng nhóm (người tạo nhóm) mới có quyền xóa quản trị viên khác');
+    }
+
     await this.prisma.chatGroupMember.deleteMany({
       where: { groupId, userId: targetUserId },
     });
@@ -1353,6 +1365,10 @@ export class ChatService {
     if (!targetMember) {
       throw new NotFoundException('Thành viên không tồn tại trong nhóm');
     }
+    const isCreatorActor = Boolean(group.createdById && group.createdById === actor.userId);
+    if (targetMember.role === 'ADMIN' && role === 'MEMBER' && !isCreatorActor) {
+      throw new ForbiddenException('Chỉ trưởng nhóm (người tạo nhóm) mới có quyền gỡ quyền quản trị viên khác');
+    }
 
     if (role === 'MEMBER') {
       const otherAdmins = await this.prisma.chatGroupMember.count({
@@ -1370,6 +1386,51 @@ export class ChatService {
 
     this.realtime.emitToRoom(`group:${groupId}`, 'chat:group_updated', { groupId });
     return { success: true, userId: targetUserId, role };
+  }
+
+  async transferGroupOwnership(
+    groupId: string,
+    newOwnerId: string,
+    actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser,
+  ) {
+    const group = await this.prisma.chatGroup.findUnique({ where: { id: groupId } });
+    if (!group) throw new NotFoundException('Chat group not found');
+    if (group.type !== 'CUSTOM') {
+      throw new ForbiddenException('Chỉ có thể chuyển quyền trưởng nhóm trong nhóm tùy chỉnh');
+    }
+    const isCreatorOrFallbackAdmin = group.createdById
+      ? group.createdById === actor.userId
+      : await this.isGroupAdmin(group, actor.userId);
+    if (!isCreatorOrFallbackAdmin) {
+      throw new ForbiddenException('Chỉ trưởng nhóm hiện tại mới có quyền chuyển giao quyền trưởng nhóm');
+    }
+    if (!newOwnerId || newOwnerId === actor.userId) {
+      throw new ForbiddenException('Vui lòng chọn thành viên khác để chuyển quyền trưởng nhóm');
+    }
+    const targetMember = await this.prisma.chatGroupMember.findUnique({
+      where: { groupId_userId: { groupId, userId: newOwnerId } },
+    });
+    if (!targetMember) {
+      throw new NotFoundException('Thành viên không tồn tại trong nhóm');
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.chatGroup.update({
+        where: { id: groupId },
+        data: { createdById: newOwnerId },
+      }),
+      this.prisma.chatGroupMember.update({
+        where: { groupId_userId: { groupId, userId: newOwnerId } },
+        data: { role: 'ADMIN' },
+      }),
+      this.prisma.chatGroupMember.update({
+        where: { groupId_userId: { groupId, userId: actor.userId } },
+        data: { role: 'MEMBER' },
+      }),
+    ]);
+
+    this.realtime.emitToRoom(`group:${groupId}`, 'chat:group_updated', { groupId });
+    return { success: true, newOwnerId };
   }
 
   async leaveGroup(

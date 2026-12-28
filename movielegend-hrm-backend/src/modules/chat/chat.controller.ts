@@ -215,6 +215,16 @@ export class ChatController {
     return this.chatService.updateGroupMemberRole(groupId, memberId, role, user);
   }
 
+  @ApiOperation({ summary: 'Chuyển quyền trưởng nhóm chat cho thành viên khác' })
+  @Post('groups/:groupId/transfer-ownership')
+  transferGroupOwnership(
+    @Param('groupId') groupId: string,
+    @Body('newOwnerId') newOwnerId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.chatService.transferGroupOwnership(groupId, newOwnerId, user);
+  }
+
   @ApiOperation({ summary: 'Rời khỏi nhóm chat tùy chỉnh' })
   @Post('groups/:groupId/leave')
   leaveGroup(

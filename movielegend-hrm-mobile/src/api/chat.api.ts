@@ -212,6 +212,14 @@ export async function updateGroupMemberRoleApi(
   return unwrapData(response);
 }
 
+export async function transferGroupOwnershipApi(groupId: string, newOwnerId: string) {
+  const response = await apiClient.post<ApiResponse<{ success: boolean; newOwnerId: string }>>(
+    `/chat/groups/${groupId}/transfer-ownership`,
+    { newOwnerId },
+  );
+  return unwrapData(response);
+}
+
 export async function leaveChatGroupApi(groupId: string, newAdminId?: string) {
   const response = await apiClient.post<ApiResponse<{ success: boolean }>>(
     `/chat/groups/${groupId}/leave`,
