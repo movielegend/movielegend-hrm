@@ -12,6 +12,7 @@ import {
   IsString,
   IsUUID,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -63,13 +64,17 @@ export class RegisterDto {
   @IsDateString()
   joinDate?: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
+  @ValidateIf((o) => Boolean(o.idCardFrontFileId))
   @IsUUID()
-  idCardFrontFileId!: string;
+  idCardFrontFileId?: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
+  @ValidateIf((o) => Boolean(o.idCardBackFileId))
   @IsUUID()
-  idCardBackFileId!: string;
+  idCardBackFileId?: string;
 
   @ApiPropertyOptional({ enum: Gender })
   @IsOptional()

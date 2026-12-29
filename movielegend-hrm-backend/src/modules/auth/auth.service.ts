@@ -135,15 +135,9 @@ export class AuthService {
         ? await tx.uploadedFile.findUnique({ where: { id: dto.idCardBackFileId } })
         : null;
 
-      if (!frontFile || !backFile) {
-        throw badRequest(
-          'ID_CARD_IMAGES_REQUIRED',
-          'Vui lòng tải lên đầy đủ ảnh CCCD mặt trước và mặt sau',
-        );
-      }
-
-      const idCardFrontUrl = frontFile.fileUrl;
-      const idCardBackUrl = backFile.fileUrl;
+      // Tạm tắt điều kiện bắt buộc ảnh CCCD để app cũ chưa cập nhật trên App Store vẫn đăng ký được
+      const idCardFrontUrl = frontFile?.fileUrl ?? null;
+      const idCardBackUrl = backFile?.fileUrl ?? null;
 
       const passwordHash = await bcrypt.hash(dto.password, 12);
       const userCode = await this.prisma.nextUserCode(tx);

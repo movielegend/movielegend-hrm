@@ -16,12 +16,15 @@ export class ContractFieldPresetService {
       companyId = company.id;
     }
 
+    const normalizedDepartmentId = dto.departmentId || null;
+    const normalizedPositionId = dto.positionId || null;
+
     // Validate uniqueness manually due to PostgreSQL NULL != NULL
     const existing = await this.prisma.contractFieldPreset.findFirst({
       where: {
         contractTemplateId: dto.contractTemplateId,
-        departmentId: dto.departmentId || null,
-        positionId: dto.positionId || null,
+        departmentId: normalizedDepartmentId,
+        positionId: normalizedPositionId,
       },
     });
 
@@ -32,6 +35,8 @@ export class ContractFieldPresetService {
     return this.prisma.contractFieldPreset.create({
       data: {
         ...dto,
+        departmentId: normalizedDepartmentId,
+        positionId: normalizedPositionId,
         companyId,
         fieldDefaults: dto.fieldDefaults || {},
       },
@@ -68,10 +73,35 @@ export class ContractFieldPresetService {
   }
 
   async update(id: string, dto: UpdateContractFieldPresetDto) {
-    await this.findOne(id);
+    const current = await this.findOne(id);
+
+    const nextTemplateId = dto.contractTemplateId ?? current.contractTemplateId;
+    const nextDepartmentId = dto.departmentId !== undefined ? (dto.departmentId || null) : current.departmentId;
+    const nextPositionId = dto.positionId !== undefined ? (dto.positionId || null) : current.positionId;
+
+    const existing = await this.prisma.contractFieldPreset.findFirst({
+      where: {
+        id: { not: id },
+        contractTemplateId: nextTemplateId,
+        departmentId: nextDepartmentId,
+        positionId: nextPositionId,
+      },
+    });
+
+    if (existing) {
+      throw conflict('PRESET_EXISTS', 'Cấu hình preset này đã tồn tại.');
+    }
+
     return this.prisma.contractFieldPreset.update({
       where: { id },
-      data: dto,
+      data: {
+        ...(dto.contractTemplateId !== undefined ? { contractTemplateId: nextTemplateId } : {}),
+        ...(dto.departmentId !== undefined ? { departmentId: nextDepartmentId } : {}),
+        ...(dto.positionId !== undefined ? { positionId: nextPositionId } : {}),
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.fieldDefaults !== undefined ? { fieldDefaults: dto.fieldDefaults } : {}),
+        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+      },
     });
   }
 

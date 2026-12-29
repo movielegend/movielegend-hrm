@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsObject, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsBoolean, IsObject, IsOptional, IsString, IsUUID, ValidateIf } from 'class-validator';
 
 export class CreateContractFieldPresetDto {
   @ApiPropertyOptional()
@@ -13,13 +13,15 @@ export class CreateContractFieldPresetDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @ValidateIf((o, v) => v !== null && v !== undefined && v !== '')
   @IsUUID()
-  departmentId?: string;
+  departmentId?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
+  @ValidateIf((o, v) => v !== null && v !== undefined && v !== '')
   @IsUUID()
-  positionId?: string;
+  positionId?: string | null;
 
   @ApiProperty()
   @IsString()
@@ -31,6 +33,24 @@ export class CreateContractFieldPresetDto {
 }
 
 export class UpdateContractFieldPresetDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @ValidateIf((o, v) => v !== null && v !== undefined && v !== '')
+  @IsUUID()
+  contractTemplateId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @ValidateIf((o, v) => v !== null && v !== undefined && v !== '')
+  @IsUUID()
+  departmentId?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @ValidateIf((o, v) => v !== null && v !== undefined && v !== '')
+  @IsUUID()
+  positionId?: string | null;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

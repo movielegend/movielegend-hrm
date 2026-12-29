@@ -512,6 +512,7 @@ export class AdminService {
         { code: 'ACCOUNTANT_PAYROLL', name: 'Kế toán lương', description: 'Kế toán lương - Chuyên trách tính lương, phụ cấp, bảo hiểm, thưởng phạt và báo cáo OT' },
         { code: 'ACCOUNTANT_TAX', name: 'Kế toán thuế', description: 'Kế toán thuế - Chuyên trách báo cáo thuế, hóa đơn chứng từ và hợp đồng lao động' },
         { code: 'ACCOUNTANT_GENERAL', name: 'Kế toán viên', description: 'Kế toán viên - Thực hiện các nghiệp vụ thanh toán chi trả và giải ngân tiền thưởng' },
+        { code: 'ACCOUNTANT_WAREHOUSE', name: 'Kế toán kho', description: 'Kế toán kho - Chuyên trách kiểm kê, đối soát nhập xuất tồn kho và tài sản' },
       ];
 
       for (const r of allAccountantRoleConfigs) {
@@ -541,6 +542,35 @@ export class AdminService {
       if (!targetSubRole) {
         throw notFound('ROLE_NOT_FOUND', `Không tìm thấy vai trò ${dto.accountantRole}`);
       }
+
+      if (dto.accountantRole === AccountantRoleType.ACCOUNTANT_WAREHOUSE) {
+        const warehouseAccountantPermissionCodes = [
+          'warehouse.read',
+          'stock.read',
+          'material.read',
+          'material_issue.read',
+          'inventory_check.read',
+          'inventory_check.create',
+          'inventory_check.submit',
+          'asset.read',
+          'asset.incident.read',
+          'report.asset.read',
+        ];
+        const warehousePerms = await tx.permission.findMany({
+          where: { code: { in: warehouseAccountantPermissionCodes } },
+          select: { id: true },
+        });
+        if (warehousePerms.length > 0) {
+          await tx.rolePermission.createMany({
+            data: warehousePerms.map((p) => ({
+              roleId: targetSubRole.id,
+              permissionId: p.id,
+            })),
+            skipDuplicates: true,
+          });
+        }
+      }
+
       const baseAccountantRole = roleMap.get('ACCOUNTANT');
 
       // 2. Remove previous accountant sub-roles from the user
@@ -580,6 +610,7 @@ export class AdminService {
         ACCOUNTANT_PAYROLL: { code: 'POS_ACCOUNTANT_PAYROLL', name: 'Kế toán lương' },
         ACCOUNTANT_TAX: { code: 'POS_ACCOUNTANT_TAX', name: 'Kế toán thuế' },
         ACCOUNTANT_GENERAL: { code: 'POS_ACCOUNTANT_GENERAL', name: 'Kế toán viên' },
+        ACCOUNTANT_WAREHOUSE: { code: 'POS_ACCOUNTANT_WAREHOUSE', name: 'Kế toán kho' },
       };
 
       const roleTitles: Record<string, string> = {
@@ -587,6 +618,7 @@ export class AdminService {
         ACCOUNTANT_PAYROLL: 'Kế toán lương',
         ACCOUNTANT_TAX: 'Kế toán thuế',
         ACCOUNTANT_GENERAL: 'Kế toán viên',
+        ACCOUNTANT_WAREHOUSE: 'Kế toán kho',
       };
       const titleName = roleTitles[dto.accountantRole] || 'Kế toán';
 
@@ -749,7 +781,7 @@ export class AdminService {
       }
 
       const accountantRoles = await tx.role.findMany({
-        where: { code: { in: ['ACCOUNTANT', 'ACCOUNTANT_LEAD', 'ACCOUNTANT_PAYROLL', 'ACCOUNTANT_TAX', 'ACCOUNTANT_GENERAL'] } }
+        where: { code: { in: ['ACCOUNTANT', 'ACCOUNTANT_LEAD', 'ACCOUNTANT_PAYROLL', 'ACCOUNTANT_TAX', 'ACCOUNTANT_GENERAL', 'ACCOUNTANT_WAREHOUSE'] } }
       });
       const accountantRoleIds = accountantRoles.map(r => r.id);
 

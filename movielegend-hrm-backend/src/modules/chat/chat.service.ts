@@ -667,9 +667,11 @@ export class ChatService {
       }));
     }
 
-    const rawMembers = [...(group.members || [])].sort(
-      (a, b) => new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime(),
-    );
+    const rawMembers = [...(group.members || [])].sort((a, b) => {
+      const diff = new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime();
+      if (diff !== 0) return diff;
+      return a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0;
+    });
     const hasExplicitAdmin = rawMembers.some((m) => m.role === 'ADMIN');
 
     return rawMembers.map((m, index) => {
@@ -1285,7 +1287,7 @@ export class ChatService {
     if (group.createdById && group.createdById === userId) return true;
     const members = await this.prisma.chatGroupMember.findMany({
       where: { groupId: group.id },
-      orderBy: { joinedAt: 'asc' },
+      orderBy: [{ joinedAt: 'asc' }, { userId: 'asc' }],
       select: { userId: true, role: true },
     });
     const me = members.find((m) => m.userId === userId);

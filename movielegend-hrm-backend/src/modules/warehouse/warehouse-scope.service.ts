@@ -28,6 +28,9 @@ export class WarehouseScopeService {
       }
       return true; // Global Admin
     }
+    if (actor.roles.includes('ACCOUNTANT_WAREHOUSE')) {
+      return true;
+    }
     return actor.scopes.some(
       (scope) =>
         scope.role === 'WAREHOUSE_MANAGER' &&
@@ -61,6 +64,9 @@ export class WarehouseScopeService {
         return warehouses.map(w => w.id);
       }
       return null; // Global Admin
+    }
+    if (actor.roles.includes('ACCOUNTANT_WAREHOUSE')) {
+      return null;
     }
     return actor.scopes
       .filter((scope) => scope.role === 'WAREHOUSE_MANAGER' && scope.scopeType === RoleScopeType.WAREHOUSE && scope.scopeId)
