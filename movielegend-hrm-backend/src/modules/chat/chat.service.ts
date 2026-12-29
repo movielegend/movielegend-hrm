@@ -96,7 +96,7 @@ export class ChatService {
       skip,
       take,
       include: {
-        sender: { select: { id: true, userCode: true, profile: { select: { fullName: true, avatarUrl: true } } } },
+        sender: { select: { id: true, userCode: true, roles: { include: { role: { select: { code: true, name: true } } } }, profile: { select: { fullName: true, avatarUrl: true } } } },
         replyTo: {
           select: {
             id: true,

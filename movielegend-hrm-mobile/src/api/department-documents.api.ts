@@ -6,6 +6,7 @@ export interface DepartmentDocument {
   id: string;
   companyId: string;
   departmentId?: string | null;
+  targetScope?: 'COMPANY' | 'DEPARTMENT' | 'USERS' | string;
   title: string;
   description?: string | null;
   category: string;
@@ -41,9 +42,17 @@ export interface DepartmentDocument {
       avatarUrl?: string;
     } | null;
   } | null;
+  recipients?: Array<{
+    id: string;
+    userCode?: string;
+    fullName: string;
+    avatarUrl?: string | null;
+  }>;
 }
 
 export interface CreateDepartmentDocumentDto {
+  targetScope?: 'COMPANY' | 'DEPARTMENT' | 'USERS';
+  targetUserIds?: string[];
   departmentId?: string;
   title: string;
   description?: string;
@@ -57,6 +66,7 @@ export interface CreateDepartmentDocumentDto {
 }
 
 export interface QueryDepartmentDocumentsDto {
+  scope?: 'ALL' | 'COMPANY' | 'DEPARTMENT' | 'PERSONAL';
   departmentId?: string;
   category?: string;
   search?: string;

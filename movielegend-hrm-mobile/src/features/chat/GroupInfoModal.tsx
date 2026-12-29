@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Image,
   Linking,
@@ -121,6 +122,12 @@ export function GroupInfoModal({
   const [addSearch, setAddSearch] = useState('');
   const [memberSearch, setMemberSearch] = useState('');
   const [memberRoleFilter, setMemberRoleFilter] = useState<'ALL' | 'ADMIN' | 'MEMBER'>('ALL');
+  const [managingMember, setManagingMember] = useState<{
+    id: string;
+    fullName: string;
+    role: 'ADMIN' | 'MEMBER';
+    isCreator?: boolean;
+  } | null>(null);
 
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupMemberIds, setNewGroupMemberIds] = useState<string[]>([]);
@@ -504,94 +511,7 @@ export function GroupInfoModal({
     isCreator?: boolean;
   }) => {
     if (groupType !== 'CUSTOM' || !isCurrentUserGroupAdmin || member.id === user?.id) return;
-
-    const actions: Array<{
-      text: string;
-      style?: 'default' | 'cancel' | 'destructive';
-      onPress?: () => void;
-    }> = [];
-
-    if (member.role !== 'ADMIN') {
-      actions.push({
-        text: 'Chỉ định làm quản trị viên',
-        onPress: async () => {
-          try {
-            await updateMemberRoleMutation.mutateAsync({ memberId: member.id, role: 'ADMIN' });
-            CustomAlert.alert('Thành công', `Đã cấp quyền quản trị viên cho ${member.fullName}.`);
-          } catch (err: any) {
-            CustomAlert.alert('Lỗi', err?.response?.data?.message || 'Không thể cấp quyền quản trị viên');
-          }
-        },
-      });
-    } else if (!member.isCreator && isCurrentUserCreator) {
-      actions.push({
-        text: 'Gỡ quyền quản trị viên',
-        onPress: async () => {
-          try {
-            await updateMemberRoleMutation.mutateAsync({ memberId: member.id, role: 'MEMBER' });
-            CustomAlert.alert('Thành công', `Đã gỡ quyền quản trị viên của ${member.fullName}.`);
-          } catch (err: any) {
-            CustomAlert.alert('Lỗi', err?.response?.data?.message || 'Không thể gỡ quyền quản trị viên');
-          }
-        },
-      });
-    }
-
-    if (isCurrentUserCreator && !member.isCreator) {
-      actions.push({
-        text: 'Chuyển quyền trưởng nhóm',
-        onPress: () => {
-          CustomAlert.alert(
-            'Chuyển quyền trưởng nhóm',
-            `Chuyển quyền trưởng nhóm cho "${member.fullName}"? Bạn sẽ trở thành thành viên thường.`,
-            [
-              { text: 'Hủy', style: 'cancel' },
-              {
-                text: 'Chuyển quyền',
-                onPress: async () => {
-                  try {
-                    await transferOwnershipMutation.mutateAsync(member.id);
-                    CustomAlert.alert('Thành công', `Đã chuyển quyền trưởng nhóm cho ${member.fullName}.`);
-                  } catch (err: any) {
-                    CustomAlert.alert('Lỗi', err?.response?.data?.message || 'Không thể chuyển quyền trưởng nhóm');
-                  }
-                },
-              },
-            ],
-          );
-        },
-      });
-    }
-
-    if (!member.isCreator && (member.role !== 'ADMIN' || isCurrentUserCreator)) {
-      actions.push({
-        text: 'Xóa khỏi nhóm',
-        style: 'destructive',
-        onPress: () => {
-          CustomAlert.alert(
-            'Xóa thành viên',
-            `Bạn có chắc muốn xóa "${member.fullName}" khỏi nhóm "${groupName}"?`,
-            [
-              { text: 'Hủy', style: 'cancel' },
-              {
-                text: 'Xóa',
-                style: 'destructive',
-                onPress: async () => {
-                  try {
-                    await removeMemberMutation.mutateAsync(member.id);
-                  } catch (err: any) {
-                    CustomAlert.alert('Lỗi', err?.response?.data?.message || 'Không thể xóa thành viên');
-                  }
-                },
-              },
-            ],
-          );
-        },
-      });
-    }
-
-    actions.push({ text: 'Đóng', style: 'cancel' });
-    CustomAlert.alert(member.fullName, 'Quản lý thành viên trong nhóm', actions);
+    setManagingMember(member);
   };
 
   const handleOpenCreateGroupFlow = () => {
@@ -645,7 +565,7 @@ export function GroupInfoModal({
       <SafeAreaView
         style={[
           styles.container,
-          subView === 'CREATE_GROUP' && { backgroundColor: '#FFFFFF' },
+          (subView === 'CREATE_GROUP' || subView === 'ADD_MEMBERS') && { backgroundColor: '#FFFFFF' },
         ]}
         edges={['top', 'bottom']}
       >
@@ -678,6 +598,39 @@ export function GroupInfoModal({
                   ]}
                 >
                   Tạo
+                </Text>
+              )}
+            </Pressable>
+          </View>
+        ) : subView === 'ADD_MEMBERS' ? (
+          <View style={styles.subTopBar}>
+            <Pressable
+              onPress={() => {
+                setSelectedAddIds([]);
+                setAddSearch('');
+                setSubView('MAIN');
+              }}
+              hitSlop={10}
+            >
+              <Text style={styles.headerTextBtn}>Hủy</Text>
+            </Pressable>
+            <Text style={styles.topBarTitle}>Thêm thành viên</Text>
+            <Pressable
+              disabled={selectedAddIds.length === 0 || addMembersMutation.isPending}
+              onPress={() => void handleAddSelectedMembers()}
+              hitSlop={10}
+            >
+              {addMembersMutation.isPending ? (
+                <ActivityIndicator size="small" color="#0084FF" />
+              ) : (
+                <Text
+                  style={[
+                    styles.headerTextBtn,
+                    { fontWeight: '700' },
+                    selectedAddIds.length === 0 && { opacity: 0.38 },
+                  ]}
+                >
+                  Thêm{selectedAddIds.length > 0 ? ` (${selectedAddIds.length})` : ''}
                 </Text>
               )}
             </Pressable>
@@ -1391,47 +1344,114 @@ export function GroupInfoModal({
           />
         )}
 
-        {/* SubView: Add Members */}
+        {/* SubView: Add Members (Messenger Style) */}
         {subView === 'ADD_MEMBERS' && (
-          <View style={{ flex: 1 }}>
-            <View style={styles.searchBarRow}>
-              <TextInput
-                style={styles.searchInput}
-                value={addSearch}
-                onChangeText={setAddSearch}
-                placeholder="Tìm nhân viên để thêm..."
-                placeholderTextColor="#94A3B8"
-              />
-              <Pressable
-                style={[styles.searchBtn, selectedAddIds.length === 0 && { opacity: 0.4 }]}
-                disabled={selectedAddIds.length === 0 || addMembersMutation.isPending}
-                onPress={() => void handleAddSelectedMembers()}
-              >
-                <Text style={styles.searchBtnText}>Thêm ({selectedAddIds.length})</Text>
-              </Pressable>
+          <View style={{ flex: 1, backgroundColor: '#FFFFFF' }}>
+            <View style={styles.newGroupTopArea}>
+              <View style={styles.pillSearchBox}>
+                <MaterialCommunityIcons name="magnify" size={19} color="#64748B" />
+                <TextInput
+                  style={styles.pillSearchInput}
+                  value={addSearch}
+                  onChangeText={setAddSearch}
+                  placeholder="Tìm kiếm"
+                  placeholderTextColor="#94A3B8"
+                />
+              </View>
+
+              {selectedAddIds.length > 0 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.selectedStrip}
+                >
+                  {allEmployees
+                    .filter((e: any) => selectedAddIds.includes(e.id))
+                    .map((e: any) => {
+                      const fullName = e.profile?.fullName || e.fullName || e.userCode || '';
+                      const avatarUri = e.profile?.avatarUrl
+                        ? resolveFileUrl(e.profile.avatarUrl)
+                        : e.avatarUrl
+                        ? resolveFileUrl(e.avatarUrl)
+                        : null;
+                      return (
+                        <View key={e.id} style={styles.selectedAvatarTile}>
+                          <View style={styles.selectedAvatarBox}>
+                            {avatarUri ? (
+                              <Image source={{ uri: avatarUri }} style={styles.selectedAvatarImg} />
+                            ) : (
+                              <View style={styles.selectedAvatarFallback}>
+                                <Text style={styles.memberAvatarInitials}>
+                                  {renderInitials(fullName)}
+                                </Text>
+                              </View>
+                            )}
+                            <Pressable
+                              style={styles.removeSelectedBadge}
+                              hitSlop={6}
+                              onPress={() =>
+                                setSelectedAddIds((prev) => prev.filter((id) => id !== e.id))
+                              }
+                            >
+                              <MaterialCommunityIcons name="close" size={12} color="#FFFFFF" />
+                            </Pressable>
+                          </View>
+                          <Text style={styles.selectedAvatarName} numberOfLines={2}>
+                            {fullName}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                </ScrollView>
+              )}
             </View>
+
+            <Text style={styles.suggestSectionLabel}>Gợi ý</Text>
             <FlatList
               data={candidateToAdd}
               keyExtractor={(item: any) => item.id}
-              contentContainerStyle={styles.listPad}
+              contentContainerStyle={{ paddingBottom: 24 }}
+              ListEmptyComponent={
+                <Text style={styles.emptyHint}>Không còn nhân viên nào để thêm.</Text>
+              }
               renderItem={({ item }: any) => {
                 const selected = selectedAddIds.includes(item.id);
                 const name = item.profile?.fullName || item.fullName || item.userCode;
+                const avatarUri = item.profile?.avatarUrl
+                  ? resolveFileUrl(item.profile.avatarUrl)
+                  : item.avatarUrl
+                  ? resolveFileUrl(item.avatarUrl)
+                  : null;
+                const isOnline = getStatus(item.id).isOnline;
                 return (
                   <Pressable
-                    style={styles.listRow}
+                    style={styles.suggestRow}
                     onPress={() =>
                       setSelectedAddIds((prev) =>
                         selected ? prev.filter((id) => id !== item.id) : [...prev, item.id],
                       )
                     }
                   >
-                    <MaterialCommunityIcons
-                      name={selected ? 'checkbox-marked' : 'checkbox-blank-outline'}
-                      size={22}
-                      color={selected ? '#102739' : '#94A3B8'}
-                    />
-                    <Text style={[styles.listRowTitle, { flex: 1 }]}>{name}</Text>
+                    <View style={styles.listAvatarBox}>
+                      {avatarUri ? (
+                        <Image source={{ uri: avatarUri }} style={styles.listAvatarImg} />
+                      ) : (
+                        <View style={styles.listAvatarFallback}>
+                          <Text style={styles.memberAvatarInitials}>
+                            {renderInitials(name)}
+                          </Text>
+                        </View>
+                      )}
+                      {isOnline && <View style={styles.onlineDotSmall} />}
+                    </View>
+                    <Text style={[styles.listRowTitle, { flex: 1 }]} numberOfLines={1}>
+                      {name}
+                    </Text>
+                    <View style={[styles.radioCircle, selected && styles.radioCircleSelected]}>
+                      {selected && (
+                        <MaterialCommunityIcons name="check" size={15} color="#FFFFFF" />
+                      )}
+                    </View>
                   </Pressable>
                 );
               }}
@@ -1783,6 +1803,152 @@ export function GroupInfoModal({
           swipeToCloseEnabled
           doubleTapToZoomEnabled
         />
+
+        {/* In-modal Bottom Action Sheet for Managing Group Members */}
+        {managingMember && (
+          <Pressable
+            style={styles.sheetBackdrop}
+            onPress={() => setManagingMember(null)}
+          >
+            <Pressable style={styles.sheetBox} onPress={(e) => e.stopPropagation?.()}>
+              <View style={styles.sheetHeader}>
+                <Text style={styles.sheetTitle}>{managingMember.fullName}</Text>
+                <Text style={styles.sheetSubtitle}>Quản lý thành viên trong nhóm</Text>
+              </View>
+
+              {managingMember.role !== 'ADMIN' ? (
+                <Pressable
+                  style={styles.sheetActionBtn}
+                  onPress={async () => {
+                    const target = managingMember;
+                    setManagingMember(null);
+                    try {
+                      await updateMemberRoleMutation.mutateAsync({
+                        memberId: target.id,
+                        role: 'ADMIN',
+                      });
+                      Alert.alert('Thành công', `Đã cấp quyền quản trị viên cho ${target.fullName}.`);
+                    } catch (err: any) {
+                      Alert.alert(
+                        'Lỗi',
+                        err?.response?.data?.message || 'Không thể cấp quyền quản trị viên',
+                      );
+                    }
+                  }}
+                >
+                  <MaterialCommunityIcons name="shield-account-outline" size={21} color="#0084FF" />
+                  <Text style={styles.sheetActionText}>Chỉ định làm quản trị viên</Text>
+                </Pressable>
+              ) : !managingMember.isCreator && isCurrentUserCreator ? (
+                <Pressable
+                  style={styles.sheetActionBtn}
+                  onPress={async () => {
+                    const target = managingMember;
+                    setManagingMember(null);
+                    try {
+                      await updateMemberRoleMutation.mutateAsync({
+                        memberId: target.id,
+                        role: 'MEMBER',
+                      });
+                      Alert.alert('Thành công', `Đã gỡ quyền quản trị viên của ${target.fullName}.`);
+                    } catch (err: any) {
+                      Alert.alert(
+                        'Lỗi',
+                        err?.response?.data?.message || 'Không thể gỡ quyền quản trị viên',
+                      );
+                    }
+                  }}
+                >
+                  <MaterialCommunityIcons name="shield-off-outline" size={21} color="#F59E0B" />
+                  <Text style={styles.sheetActionText}>Gỡ quyền quản trị viên</Text>
+                </Pressable>
+              ) : null}
+
+              {isCurrentUserCreator && !managingMember.isCreator && (
+                <Pressable
+                  style={styles.sheetActionBtn}
+                  onPress={() => {
+                    const target = managingMember;
+                    setManagingMember(null);
+                    Alert.alert(
+                      'Chuyển quyền trưởng nhóm',
+                      `Chuyển quyền trưởng nhóm cho "${target.fullName}"? Bạn sẽ trở thành thành viên thường.`,
+                      [
+                        { text: 'Hủy', style: 'cancel' },
+                        {
+                          text: 'Chuyển quyền',
+                          onPress: async () => {
+                            try {
+                              await transferOwnershipMutation.mutateAsync(target.id);
+                              Alert.alert(
+                                'Thành công',
+                                `Đã chuyển quyền trưởng nhóm cho ${target.fullName}.`,
+                              );
+                            } catch (err: any) {
+                              Alert.alert(
+                                'Lỗi',
+                                err?.response?.data?.message || 'Không thể chuyển quyền trưởng nhóm',
+                              );
+                            }
+                          },
+                        },
+                      ],
+                    );
+                  }}
+                >
+                  <MaterialCommunityIcons name="crown-outline" size={21} color="#B45309" />
+                  <Text style={styles.sheetActionText}>Chuyển quyền trưởng nhóm</Text>
+                </Pressable>
+              )}
+
+              {!managingMember.isCreator &&
+                (managingMember.role !== 'ADMIN' || isCurrentUserCreator) && (
+                  <Pressable
+                    style={styles.sheetActionBtn}
+                    onPress={() => {
+                      const target = managingMember;
+                      setManagingMember(null);
+                      Alert.alert(
+                        'Xóa thành viên',
+                        `Bạn có chắc muốn xóa "${target.fullName}" khỏi nhóm "${groupName}"?`,
+                        [
+                          { text: 'Hủy', style: 'cancel' },
+                          {
+                            text: 'Xóa',
+                            style: 'destructive',
+                            onPress: async () => {
+                              try {
+                                await removeMemberMutation.mutateAsync(target.id);
+                              } catch (err: any) {
+                                Alert.alert(
+                                  'Lỗi',
+                                  err?.response?.data?.message || 'Không thể xóa thành viên',
+                                );
+                              }
+                            },
+                          },
+                        ],
+                      );
+                    }}
+                  >
+                    <MaterialCommunityIcons name="account-remove-outline" size={21} color="#DC2626" />
+                    <Text style={[styles.sheetActionText, { color: '#DC2626' }]}>
+                      Xóa khỏi nhóm
+                    </Text>
+                  </Pressable>
+                )}
+
+              <Pressable
+                style={[styles.sheetActionBtn, styles.sheetCancelBtn]}
+                onPress={() => setManagingMember(null)}
+              >
+                <Text style={[styles.sheetActionText, { textAlign: 'center', flex: 1, fontWeight: '700' }]}>
+                  Đóng
+                </Text>
+              </Pressable>
+            </Pressable>
+          </Pressable>
+        )}
       </SafeAreaView>
     </Modal>
   );
@@ -2255,5 +2421,47 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 4,
+  },
+  sheetBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'flex-end',
+    zIndex: 999,
+  },
+  sheetBox: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingTop: 14,
+    paddingBottom: 24,
+    paddingHorizontal: 16,
+    gap: 4,
+  },
+  sheetHeader: {
+    alignItems: 'center',
+    paddingBottom: 10,
+    marginBottom: 4,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#E2E8F0',
+  },
+  sheetTitle: { fontSize: 16, fontWeight: '700', color: '#0F172A' },
+  sheetSubtitle: { fontSize: 12.5, color: '#64748B', marginTop: 2 },
+  sheetActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+  },
+  sheetActionText: { fontSize: 15, fontWeight: '600', color: '#0F172A' },
+  sheetCancelBtn: {
+    marginTop: 6,
+    backgroundColor: '#F1F5F9',
+    justifyContent: 'center',
   },
 });

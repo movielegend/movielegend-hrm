@@ -46,6 +46,7 @@ export function DocumentListScreen() {
   const { showAlert, showConfirm } = useAppAlert();
 
   const [search, setSearch] = useState('');
+  const [selectedScope, setSelectedScope] = useState<'ALL' | 'COMPANY' | 'DEPARTMENT' | 'PERSONAL'>('ALL');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [selectedDeptId, setSelectedDeptId] = useState<string | null>(null);
 
@@ -58,6 +59,7 @@ export function DocumentListScreen() {
 
   // Query documents
   const { data, isLoading, refetch, isRefetching } = useDepartmentDocuments({
+    scope: selectedScope === 'ALL' ? undefined : selectedScope,
     category: selectedCategory === 'ALL' ? undefined : selectedCategory,
     search: search.trim() || undefined,
     departmentId: selectedDeptId || undefined,
@@ -224,9 +226,15 @@ export function DocumentListScreen() {
     const badgeInfo = getFileBadgeInfo(item.fileName, item.mimeType);
     const catLabel = CATEGORY_LABELS[item.category] || item.category || 'Chung';
 
+    const isPersonalDoc = item.targetScope === 'USERS';
     const isRegionWide = Boolean((item as any).isRegionWide);
     const regionName = (item as any).regionName || item.department?.branch?.name || '';
-    const deptMainText = isRegionWide
+    const recipientCount = item.recipients?.length ?? 0;
+    const deptMainText = isPersonalDoc
+      ? recipientCount > 1
+        ? `Nhóm riêng · ${recipientCount} người nhận`
+        : 'Gửi riêng cá nhân'
+      : isRegionWide
       ? `Toàn miền · ${regionName}`
       : item.department
       ? `${item.department.name} · ${item.department.branch?.name ? `MOVIELEGEND · ${item.department.branch.name.toUpperCase()}` : 'MOVIELEGEND'}`
@@ -270,10 +278,37 @@ export function DocumentListScreen() {
               </Pressable>
             </View>
 
-            {/* Category tag */}
-            <View style={styles.categoryPillWrap}>
+            {/* Category & Scope tags */}
+            <View style={[styles.categoryPillWrap, { flexDirection: 'row', flexWrap: 'wrap', gap: 6 }]}>
               <View style={styles.categoryPill}>
                 <Text style={styles.categoryPillText}>{catLabel}</Text>
+              </View>
+              <View
+                style={[
+                  styles.categoryPill,
+                  {
+                    backgroundColor: isPersonalDoc
+                      ? '#F3E8FF'
+                      : !item.department && !isRegionWide
+                      ? '#E0F2FE'
+                      : '#F1F5F9',
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.categoryPillText,
+                    {
+                      color: isPersonalDoc
+                        ? '#7C3AED'
+                        : !item.department && !isRegionWide
+                        ? '#0284C7'
+                        : '#475569',
+                    },
+                  ]}
+                >
+                  {isPersonalDoc ? 'Cá nhân' : !item.department && !isRegionWide ? 'Toàn công ty' : 'Phòng ban'}
+                </Text>
               </View>
             </View>
 
@@ -356,6 +391,47 @@ export function DocumentListScreen() {
               <Ionicons name="close-circle" size={18} color="#94A3B8" />
             </Pressable>
           ) : null}
+        </View>
+
+        {/* Scope Filter Pills (Tất cả / Toàn công ty / Phòng ban / Cá nhân) */}
+        <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {(
+              [
+                { key: 'ALL', label: 'Tất cả' },
+                { key: 'COMPANY', label: 'Toàn công ty' },
+                { key: 'DEPARTMENT', label: 'Phòng ban' },
+                { key: 'PERSONAL', label: 'Cá nhân' },
+              ] as const
+            ).map((s) => {
+              const active = selectedScope === s.key;
+              return (
+                <Pressable
+                  key={s.key}
+                  onPress={() => {
+                    setSelectedScope(s.key);
+                    if (s.key !== 'DEPARTMENT') setSelectedDeptId(null);
+                  }}
+                  style={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 7,
+                    borderRadius: 999,
+                    backgroundColor: active ? '#102739' : '#F1F5F9',
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 13,
+                      fontWeight: '600',
+                      color: active ? '#FFFFFF' : '#475569',
+                    }}
+                  >
+                    {s.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
         </View>
 
         {/* Categories Horizontal Pills Bar */}

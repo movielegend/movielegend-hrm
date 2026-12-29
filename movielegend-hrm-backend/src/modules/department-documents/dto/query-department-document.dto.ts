@@ -1,8 +1,13 @@
-﻿import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
 
 export class QueryDepartmentDocumentDto {
+  @ApiPropertyOptional({ description: 'Lọc theo phạm vi: ALL | COMPANY | DEPARTMENT | PERSONAL' })
+  @IsOptional()
+  @IsIn(['ALL', 'COMPANY', 'DEPARTMENT', 'PERSONAL'])
+  scope?: 'ALL' | 'COMPANY' | 'DEPARTMENT' | 'PERSONAL';
+
   @ApiPropertyOptional({ description: 'Lọc theo ID phòng ban' })
   @IsOptional()
   @IsUUID()

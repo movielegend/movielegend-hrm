@@ -17,6 +17,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../providers/AuthProvider';
 import { useAppAlert } from '../../contexts/AlertContext';
 import { getDepartments } from '../../api/departments.api';
+import { useEmployees } from '../../hooks/useEmployees';
 import { uploadFile } from '../../api/uploads.api';
 import { useCreateDepartmentDocument } from '../../api/department-documents.api';
 import { SelectModal, SelectOption } from '../../components/SelectModal';
@@ -44,12 +45,17 @@ export function UploadDocumentModal({ visible, onClose, onSuccess, currentDepart
   const { user } = useAuth();
   const { showAlert } = useAppAlert();
   const createMutation = useCreateDepartmentDocument();
+  const employeesQuery = useEmployees({ limit: 200 }, visible);
 
   const [selectedFile, setSelectedFile] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('QUY_DINH');
   const [selectedDeptId, setSelectedDeptId] = useState<string | null>(currentDepartmentId || null);
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [userSearchQuery, setUserSearchQuery] = useState('');
+  const [showRecipientPicker, setShowRecipientPicker] = useState(false);
+  const [expandedDeptIds, setExpandedDeptIds] = useState<string[]>([]);
 
   const [isUploading, setIsUploading] = useState(false);
   const [showCategoryModal, setShowCategoryModal] = useState(false);
@@ -87,6 +93,11 @@ export function UploadDocumentModal({ visible, onClose, onSuccess, currentDepart
         label: 'Toàn miền (Tất cả phòng ban trong miền)',
       });
     }
+    opts.push({
+      id: '__USERS__',
+      value: '__USERS__',
+      label: 'Cá nhân / Nhóm người cụ thể',
+    });
 
     let items = deptData?.items || [];
     if (canPostCompanyWide) {
@@ -158,8 +169,86 @@ export function UploadDocumentModal({ visible, onClose, onSuccess, currentDepart
     setDescription('');
     setCategory('QUY_DINH');
     setSelectedDeptId(currentDepartmentId || null);
+    setSelectedUserIds([]);
+    setUserSearchQuery('');
+    setExpandedDeptIds([]);
+    setShowRecipientPicker(false);
     setIsUploading(false);
   };
+
+  const employeeMap = useMemo(() => {
+    const raw = Array.isArray(employeesQuery.data)
+      ? employeesQuery.data
+      : employeesQuery.data?.items ?? [];
+    const map = new Map<string, any>();
+    raw.forEach((e: any) => {
+      if (e?.id && e.id !== user?.id) map.set(e.id, e);
+    });
+    return map;
+  }, [employeesQuery.data, user?.id]);
+
+  const groupedEmployeesByDept = useMemo(() => {
+    const raw = Array.from(employeeMap.values());
+    const depts = deptData?.items || [];
+    const q = userSearchQuery.trim().toLowerCase();
+
+    const groups: Array<{
+      id: string;
+      name: string;
+      members: Array<{ id: string; fullName: string; userCode?: string }>;
+    }> = depts.map((d) => ({
+      id: d.id,
+      name: d.branch?.name ? `${d.name} (${d.branch.name})` : d.name,
+      members: [],
+    }));
+    const groupById = new Map(groups.map((g) => [g.id, g]));
+    const otherMembers: Array<{ id: string; fullName: string; userCode?: string }> = [];
+
+    raw.forEach((emp: any) => {
+      const fullName = emp.profile?.fullName || emp.fullName || emp.userCode || 'Nhân viên';
+      const deptIds = new Set<string>();
+      if (Array.isArray(emp.departmentLinks)) {
+        emp.departmentLinks.forEach((link: any) => {
+          const did = link?.departmentId || link?.department?.id;
+          if (did) deptIds.add(did);
+        });
+      }
+      if (emp.primaryDepartment?.id) deptIds.add(emp.primaryDepartment.id);
+      if (emp.department?.id) deptIds.add(emp.department.id);
+      if (emp.departmentId) deptIds.add(emp.departmentId);
+
+      let placed = false;
+      deptIds.forEach((did) => {
+        const g = groupById.get(did);
+        if (g) {
+          g.members.push({ id: emp.id, fullName, userCode: emp.userCode });
+          placed = true;
+        }
+      });
+      if (!placed) {
+        otherMembers.push({ id: emp.id, fullName, userCode: emp.userCode });
+      }
+    });
+
+    if (otherMembers.length > 0) {
+      groups.push({ id: '__OTHER__', name: 'Khác / Chưa phân phòng ban', members: otherMembers });
+    }
+
+    return groups
+      .map((g) => {
+        if (!q) return g;
+        const deptMatched = g.name.toLowerCase().includes(q);
+        const matchedMembers = deptMatched
+          ? g.members
+          : g.members.filter(
+              (m) =>
+                m.fullName.toLowerCase().includes(q) ||
+                (m.userCode || '').toLowerCase().includes(q),
+            );
+        return { ...g, members: matchedMembers };
+      })
+      .filter((g) => g.members.length > 0);
+  }, [employeeMap, deptData?.items, userSearchQuery]);
 
   const handleSubmit = async () => {
     if (!selectedFile) {
@@ -189,26 +278,34 @@ export function UploadDocumentModal({ visible, onClose, onSuccess, currentDepart
       // 2. Tạo bản ghi tài liệu
       const isPostCompanyWide = selectedDeptId === '__ALL__';
       const isPostRegionWide = selectedDeptId === '__REGION_ALL__';
+      const isPostPersonalUsers = selectedDeptId === '__USERS__';
 
-      if (isPostCompanyWide) {
-        const allDepts = deptData?.items || [];
-        if (allDepts.length === 0) {
-          throw new Error('Chưa có phòng ban nào trong hệ thống để áp dụng.');
+      if (isPostPersonalUsers) {
+        if (selectedUserIds.length === 0) {
+          throw new Error('Vui lòng chọn ít nhất 1 nhân viên nhận tài liệu.');
         }
-        await Promise.all(
-          allDepts.map((d) =>
-            createMutation.mutateAsync({
-              title: title.trim(),
-              description: description.trim() || undefined,
-              fileUrl,
-              fileName: selectedFile.name,
-              fileSize: selectedFile.size || 0,
-              mimeType: selectedFile.mimeType || 'application/octet-stream',
-              category,
-              departmentId: d.id,
-            })
-          )
-        );
+        await createMutation.mutateAsync({
+          title: title.trim(),
+          description: description.trim() || undefined,
+          fileUrl,
+          fileName: selectedFile.name,
+          fileSize: selectedFile.size || 0,
+          mimeType: selectedFile.mimeType || 'application/octet-stream',
+          category,
+          targetScope: 'USERS',
+          targetUserIds: selectedUserIds,
+        });
+      } else if (isPostCompanyWide) {
+        await createMutation.mutateAsync({
+          title: title.trim(),
+          description: description.trim() || undefined,
+          fileUrl,
+          fileName: selectedFile.name,
+          fileSize: selectedFile.size || 0,
+          mimeType: selectedFile.mimeType || 'application/octet-stream',
+          category,
+          targetScope: 'COMPANY',
+        });
       } else if (isPostRegionWide) {
         const regionIds =
           user?.scopes
@@ -277,24 +374,252 @@ export function UploadDocumentModal({ visible, onClose, onSuccess, currentDepart
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
-        <View style={styles.container}>
+        <View style={[styles.container, showRecipientPicker && { height: '88%' }]}>
           {/* Drag handle */}
           <View style={styles.dragHandle} />
 
-          {/* Modal Header */}
-          <View style={styles.headerRow}>
-            <View style={styles.headerLeftGroup}>
-              <View style={styles.headerIconBox}>
-                <MaterialCommunityIcons name="cloud-upload-outline" size={20} color="#102739" />
+          {showRecipientPicker ? (
+            <View style={{ flex: 1 }}>
+              {/* 3-Column Picker Header */}
+              <View style={styles.pickerHeaderRow}>
+                <Pressable
+                  onPress={() => setShowRecipientPicker(false)}
+                  style={styles.pickerHeaderSideBtn}
+                  hitSlop={8}
+                >
+                  <Ionicons name="chevron-back" size={18} color="#475569" />
+                  <Text style={styles.pickerBackText}>Quay lại</Text>
+                </Pressable>
+                <Text style={styles.pickerHeaderTitle}>Chọn người nhận</Text>
+                <Pressable
+                  onPress={() => setShowRecipientPicker(false)}
+                  style={[styles.pickerHeaderSideBtn, { justifyContent: 'flex-end' }]}
+                  hitSlop={8}
+                >
+                  <Text style={styles.pickerDoneText}>Xong ({selectedUserIds.length})</Text>
+                </Pressable>
               </View>
-              <Text style={styles.headerTitle}>Tải lên tài liệu</Text>
-            </View>
-            <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
-              <Ionicons name="close" size={22} color="#64748B" />
-            </Pressable>
-          </View>
 
-          <ScrollView style={styles.scrollBody} showsVerticalScrollIndicator={false}>
+              {/* Rounded Search Pill */}
+              <View style={styles.pickerSearchWrap}>
+                <Ionicons name="search" size={18} color="#94A3B8" />
+                <TextInput
+                  style={styles.pickerSearchInput}
+                  value={userSearchQuery}
+                  onChangeText={setUserSearchQuery}
+                  placeholder="Tìm nhân viên hoặc phòng ban..."
+                  placeholderTextColor="#94A3B8"
+                />
+                {userSearchQuery.length > 0 && (
+                  <Pressable onPress={() => setUserSearchQuery('')} hitSlop={8}>
+                    <Ionicons name="close-circle" size={18} color="#94A3B8" />
+                  </Pressable>
+                )}
+              </View>
+
+              {/* Selected Chips Strip */}
+              {selectedUserIds.length > 0 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={{ flexGrow: 0, marginBottom: 10 }}
+                  contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+                >
+                  <Pressable
+                    onPress={() => setSelectedUserIds([])}
+                    style={styles.clearAllChip}
+                  >
+                    <Ionicons name="trash-outline" size={13} color="#DC2626" />
+                    <Text style={styles.clearAllChipText}>Xóa hết</Text>
+                  </Pressable>
+                  {selectedUserIds.map((uid) => {
+                    const emp = employeeMap.get(uid);
+                    const label =
+                      emp?.profile?.fullName || emp?.fullName || emp?.userCode || 'Nhân viên';
+                    return (
+                      <Pressable
+                        key={uid}
+                        onPress={() =>
+                          setSelectedUserIds((prev) => prev.filter((id) => id !== uid))
+                        }
+                        style={styles.selectedChip}
+                      >
+                        <Text style={styles.selectedChipText}>{label}</Text>
+                        <Ionicons name="close-circle" size={15} color="#0284C7" />
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              )}
+
+              {/* Full-Height Department Accordion List */}
+              <ScrollView
+                style={{ flex: 1 }}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                {groupedEmployeesByDept.map((group) => {
+                  const isSearching = userSearchQuery.trim().length > 0;
+                  const isExpanded = isSearching || expandedDeptIds.includes(group.id);
+                  const memberIds = group.members.map((m) => m.id);
+                  const selectedInDeptCount = memberIds.filter((id) =>
+                    selectedUserIds.includes(id),
+                  ).length;
+                  const allInDeptSelected =
+                    memberIds.length > 0 && selectedInDeptCount === memberIds.length;
+                  const someInDeptSelected = selectedInDeptCount > 0 && !allInDeptSelected;
+
+                  return (
+                    <View key={group.id} style={styles.deptAccordionCard}>
+                      <View style={styles.deptAccordionHeader}>
+                        <Pressable
+                          onPress={() => {
+                            setSelectedUserIds((prev) => {
+                              if (allInDeptSelected) {
+                                return prev.filter((id) => !memberIds.includes(id));
+                              }
+                              const next = new Set(prev);
+                              memberIds.forEach((id) => next.add(id));
+                              return Array.from(next);
+                            });
+                          }}
+                          hitSlop={8}
+                          style={{ paddingRight: 10 }}
+                        >
+                          <Ionicons
+                            name={
+                              allInDeptSelected
+                                ? 'checkbox'
+                                : someInDeptSelected
+                                  ? 'remove-circle-outline'
+                                  : 'square-outline'
+                            }
+                            size={22}
+                            color={
+                              allInDeptSelected || someInDeptSelected ? '#0084FF' : '#94A3B8'
+                            }
+                          />
+                        </Pressable>
+
+                        <Pressable
+                          style={styles.deptAccordionTitleBtn}
+                          onPress={() =>
+                            setExpandedDeptIds((prev) =>
+                              prev.includes(group.id)
+                                ? prev.filter((id) => id !== group.id)
+                                : [...prev, group.id],
+                            )
+                          }
+                        >
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.deptAccordionName} numberOfLines={1}>
+                              {group.name}
+                            </Text>
+                            <Text style={styles.deptAccordionSub}>
+                              {selectedInDeptCount > 0
+                                ? `Đã chọn ${selectedInDeptCount}/${group.members.length} nhân sự`
+                                : `${group.members.length} nhân sự`}
+                            </Text>
+                          </View>
+                          <Ionicons
+                            name={isExpanded ? 'chevron-up' : 'chevron-down'}
+                            size={18}
+                            color="#64748B"
+                          />
+                        </Pressable>
+                      </View>
+
+                      {isExpanded &&
+                        group.members.map((emp) => {
+                          const isSelected = selectedUserIds.includes(emp.id);
+                          const initials = emp.fullName
+                            .trim()
+                            .split(/\s+/)
+                            .slice(-2)
+                            .map((w) => w[0]?.toUpperCase() || '')
+                            .join('');
+                          return (
+                            <Pressable
+                              key={`${group.id}-${emp.id}`}
+                              style={[
+                                styles.memberPickerRow,
+                                isSelected && styles.memberPickerRowSelected,
+                              ]}
+                              onPress={() =>
+                                setSelectedUserIds((prev) =>
+                                  isSelected
+                                    ? prev.filter((id) => id !== emp.id)
+                                    : [...prev, emp.id],
+                                )
+                              }
+                            >
+                              <View
+                                style={[
+                                  styles.memberInitialsCircle,
+                                  isSelected && styles.memberInitialsCircleSelected,
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.memberInitialsText,
+                                    isSelected && styles.memberInitialsTextSelected,
+                                  ]}
+                                >
+                                  {initials || 'NV'}
+                                </Text>
+                              </View>
+                              <Text
+                                style={[
+                                  styles.memberPickerName,
+                                  isSelected && { fontWeight: '600', color: '#0F172A' },
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {emp.fullName}
+                              </Text>
+                              <View
+                                style={[
+                                  styles.memberRadioCircle,
+                                  isSelected && styles.memberRadioCircleSelected,
+                                ]}
+                              >
+                                {isSelected && (
+                                  <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                                )}
+                              </View>
+                            </Pressable>
+                          );
+                        })}
+                    </View>
+                  );
+                })}
+
+                {groupedEmployeesByDept.length === 0 && (
+                  <View style={{ paddingVertical: 36, alignItems: 'center' }}>
+                    <Ionicons name="people-outline" size={34} color="#CBD5E1" />
+                    <Text style={{ marginTop: 8, fontSize: 13.5, color: '#64748B' }}>
+                      Không tìm thấy phòng ban hoặc nhân viên phù hợp.
+                    </Text>
+                  </View>
+                )}
+              </ScrollView>
+            </View>
+          ) : (
+            <>
+              {/* Modal Header */}
+              <View style={styles.headerRow}>
+                <View style={styles.headerLeftGroup}>
+                  <View style={styles.headerIconBox}>
+                    <MaterialCommunityIcons name="cloud-upload-outline" size={20} color="#102739" />
+                  </View>
+                  <Text style={styles.headerTitle}>Tải lên tài liệu</Text>
+                </View>
+                <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
+                  <Ionicons name="close" size={22} color="#64748B" />
+                </Pressable>
+              </View>
+
+              <ScrollView style={styles.scrollBody} showsVerticalScrollIndicator={false}>
             {/* Upload Zone Card */}
             <Pressable
               style={[
@@ -373,6 +698,64 @@ export function UploadDocumentModal({ visible, onClose, onSuccess, currentDepart
               </Pressable>
             </View>
 
+            {/* Field: Chọn cá nhân / nhóm người nhận */}
+            {selectedDeptId === '__USERS__' && (
+              <View style={styles.formField}>
+                <Text style={styles.fieldLabel}>
+                  Người nhận tài liệu <Text style={styles.requiredAsterisk}>*</Text>
+                </Text>
+                <Pressable
+                  style={styles.recipientTriggerCard}
+                  onPress={() => setShowRecipientPicker(true)}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                    <View style={styles.recipientTriggerIcon}>
+                      <Ionicons name="people-outline" size={18} color="#0084FF" />
+                    </View>
+                    <Text
+                      style={
+                        selectedUserIds.length > 0
+                          ? styles.recipientTriggerText
+                          : styles.recipientTriggerPlaceholder
+                      }
+                      numberOfLines={1}
+                    >
+                      {selectedUserIds.length > 0
+                        ? `Đã chọn ${selectedUserIds.length} nhân sự`
+                        : 'Chọn nhân sự nhận tài liệu...'}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+                </Pressable>
+
+                {selectedUserIds.length > 0 && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 6, paddingTop: 8 }}
+                  >
+                    {selectedUserIds.map((uid) => {
+                      const emp = employeeMap.get(uid);
+                      const label =
+                        emp?.profile?.fullName || emp?.fullName || emp?.userCode || 'Nhân viên';
+                      return (
+                        <Pressable
+                          key={uid}
+                          onPress={() =>
+                            setSelectedUserIds((prev) => prev.filter((id) => id !== uid))
+                          }
+                          style={styles.selectedChip}
+                        >
+                          <Text style={styles.selectedChipText}>{label}</Text>
+                          <Ionicons name="close-circle" size={14} color="#0284C7" />
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                )}
+              </View>
+            )}
+
             {/* Field: Mô tả (không bắt buộc) */}
             <View style={styles.formField}>
               <Text style={styles.fieldLabel}>Mô tả (không bắt buộc)</Text>
@@ -414,6 +797,8 @@ export function UploadDocumentModal({ visible, onClose, onSuccess, currentDepart
               </Pressable>
             </View>
           </ScrollView>
+            </>
+          )}
 
           <SafeAreaView edges={['bottom']} />
         </View>
@@ -656,5 +1041,191 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  recipientTriggerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+  },
+  recipientTriggerIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recipientTriggerText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0F172A',
+  },
+  recipientTriggerPlaceholder: {
+    fontSize: 14,
+    color: '#94A3B8',
+  },
+  pickerHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+    marginBottom: 12,
+  },
+  pickerHeaderSideBtn: {
+    minWidth: 78,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  pickerBackText: {
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  pickerHeaderTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  pickerDoneText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0084FF',
+  },
+  pickerSearchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    height: 42,
+    marginBottom: 10,
+  },
+  pickerSearchInput: {
+    flex: 1,
+    fontSize: 14,
+    color: '#0F172A',
+    paddingVertical: 0,
+  },
+  clearAllChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  clearAllChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#DC2626',
+  },
+  selectedChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#E0F2FE',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  selectedChipText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#0369A1',
+  },
+  deptAccordionCard: {
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    marginBottom: 10,
+    overflow: 'hidden',
+  },
+  deptAccordionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    backgroundColor: '#FFFFFF',
+  },
+  deptAccordionTitleBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  deptAccordionName: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  deptAccordionSub: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  memberPickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    backgroundColor: '#F8FAFC',
+  },
+  memberPickerRowSelected: {
+    backgroundColor: '#EFF6FF',
+  },
+  memberInitialsCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  memberInitialsCircleSelected: {
+    backgroundColor: '#DBEAFE',
+  },
+  memberInitialsText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  memberInitialsTextSelected: {
+    color: '#1D4ED8',
+  },
+  memberPickerName: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#1E293B',
+  },
+  memberRadioCircle: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  memberRadioCircleSelected: {
+    borderColor: '#0084FF',
+    backgroundColor: '#0084FF',
   },
 });

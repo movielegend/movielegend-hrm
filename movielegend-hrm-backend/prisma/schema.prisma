@@ -840,6 +840,7 @@ model User {
   projectGrantPackages            ProjectGrantPackage[]
   levelPromotionRequests          LevelPromotionRequest[]
   departmentDocuments             DepartmentDocument[]         @relation("DeptDocUploader")
+  receivedDepartmentDocuments     DepartmentDocumentRecipient[]
   dailyReports                    DailyReport[]                @relation("UserDailyReports")
   reviewedDailyReports            DailyReport[]                @relation("ReportReviewer")
   pinnedApps                      UserPinnedApp[]
@@ -1231,6 +1232,7 @@ model DepartmentDocument {
   id           String    @id @default(uuid()) @db.Uuid
   companyId    String    @db.Uuid
   departmentId String?   @db.Uuid
+  targetScope  String    @default("DEPARTMENT")
   title        String
   description  String?
   category     String    @default("GENERAL")
@@ -1244,13 +1246,29 @@ model DepartmentDocument {
   updatedAt    DateTime  @updatedAt
   deletedAt    DateTime?
 
-  company    Company     @relation(fields: [companyId], references: [id])
-  department Department? @relation(fields: [departmentId], references: [id])
-  uploadedBy User        @relation("DeptDocUploader", fields: [uploadedById], references: [id])
+  company    Company                       @relation(fields: [companyId], references: [id])
+  department Department?                   @relation(fields: [departmentId], references: [id])
+  uploadedBy User                          @relation("DeptDocUploader", fields: [uploadedById], references: [id])
+  recipients DepartmentDocumentRecipient[]
 
   @@index([companyId, departmentId])
   @@index([departmentId])
+  @@index([targetScope])
   @@map("department_documents")
+}
+
+model DepartmentDocumentRecipient {
+  id         String             @id @default(uuid()) @db.Uuid
+  documentId String             @db.Uuid
+  userId     String             @db.Uuid
+  createdAt  DateTime           @default(now())
+
+  document DepartmentDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user     User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, userId])
+  @@index([userId])
+  @@map("department_document_recipients")
 }
 
 model UserApprovalRequest {

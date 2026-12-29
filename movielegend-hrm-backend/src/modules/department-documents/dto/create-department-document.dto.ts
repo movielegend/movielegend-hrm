@@ -1,7 +1,18 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsInt, IsOptional, IsString, IsUUID, Min } from 'class-validator';
+import { IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Min } from 'class-validator';
 
 export class CreateDepartmentDocumentDto {
+  @ApiPropertyOptional({ description: 'Phạm vi tài liệu: COMPANY | DEPARTMENT | USERS' })
+  @IsOptional()
+  @IsIn(['COMPANY', 'DEPARTMENT', 'USERS'])
+  targetScope?: 'COMPANY' | 'DEPARTMENT' | 'USERS';
+
+  @ApiPropertyOptional({ description: 'Danh sách userId nhận tài liệu (khi targetScope = USERS)' })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  targetUserIds?: string[];
+
   @ApiPropertyOptional({ description: 'ID phòng ban áp dụng (để trống nếu áp dụng toàn công ty - chỉ Super Admin)' })
   @IsOptional()
   @IsUUID()

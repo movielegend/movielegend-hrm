@@ -139,8 +139,27 @@ export class DepartmentDocumentsService {
   async create(dto: CreateDepartmentDocumentDto, actor: AuthenticatedUser) {
     let companyId: string | null = null;
     let dept: any = null;
+    const actualScope: 'COMPANY' | 'DEPARTMENT' | 'USERS' =
+      dto.targetScope ||
+      (dto.targetUserIds && dto.targetUserIds.length > 0
+        ? 'USERS'
+        : dto.departmentId
+        ? 'DEPARTMENT'
+        : 'COMPANY');
 
-    if (!dto.departmentId) {
+    const uniqueTargetUsers = Array.from(new Set((dto.targetUserIds || []).filter(Boolean)));
+
+    if (actualScope === 'USERS') {
+      if (uniqueTargetUsers.length === 0) {
+        throw badRequest('RECIPIENTS_REQUIRED', 'Vui lòng chọn ít nhất 1 người nhận tài liệu');
+      }
+      if (!this.scope.isGlobalAdmin(actor) && !this.isHR(actor) && !this.scope.isRegionAdmin(actor) && !this.isLeader(actor)) {
+        throw forbidden('DOCUMENT_CREATE_FORBIDDEN', 'Bạn không có quyền tải lên tài liệu nội bộ');
+      }
+      const firstCompany = await this.prisma.company.findFirst({ where: { deletedAt: null }, select: { id: true } });
+      if (!firstCompany) throw notFound('COMPANY_NOT_FOUND', 'Không tìm thấy công ty');
+      companyId = firstCompany.id;
+    } else if (actualScope === 'COMPANY' || !dto.departmentId) {
       // Super Admin và HR mới được đăng tài liệu toàn công ty
       if (!this.scope.isGlobalAdmin(actor) && !this.isHR(actor)) {
         throw forbidden('GLOBAL_DOCUMENT_REQUIRES_SUPER_ADMIN', 'Chỉ Admin tổng hoặc Nhân sự (HR) mới có quyền đăng tài liệu toàn công ty');
@@ -182,18 +201,23 @@ export class DepartmentDocumentsService {
     }
 
     // Xác định trước danh sách người nhận thông báo theo đúng role và scope
-    const targetUserIds = await this.resolveRecipientUserIds(
-      dto.departmentId,
-      actor.userId,
-      dept,
-    );
+    const targetUserIds =
+      actualScope === 'USERS'
+        ? uniqueTargetUsers.filter((id) => id !== actor.userId)
+        : await this.resolveRecipientUserIds(dto.departmentId, actor.userId, dept);
 
-    const notifTitle = dto.departmentId
-      ? 'Tài liệu phòng ban mới'
-      : 'Tài liệu nội bộ mới';
-    const notifBody = dto.departmentId
-      ? `Phòng ${dept?.name || 'ban'} vừa có tài liệu mới: "${dto.title.trim()}".`
-      : `Tài liệu toàn công ty "${dto.title.trim()}" vừa được phát hành.`;
+    const notifTitle =
+      actualScope === 'USERS'
+        ? 'Bạn nhận được tài liệu nội bộ mới'
+        : dto.departmentId
+        ? 'Tài liệu phòng ban mới'
+        : 'Tài liệu nội bộ mới';
+    const notifBody =
+      actualScope === 'USERS'
+        ? `Bạn vừa được chia sẻ tài liệu: "${dto.title.trim()}".`
+        : dto.departmentId
+        ? `Phòng ${dept?.name || 'ban'} vừa có tài liệu mới: "${dto.title.trim()}".`
+        : `Tài liệu toàn công ty "${dto.title.trim()}" vừa được phát hành.`;
 
     const { formatted, notifPayload } = await this.prisma.$transaction(async (tx) => {
       if (dto.fileId) {
@@ -208,7 +232,8 @@ export class DepartmentDocumentsService {
       const created = await tx.departmentDocument.create({
         data: {
           companyId,
-          departmentId: dto.departmentId || null,
+          departmentId: actualScope === 'DEPARTMENT' ? dto.departmentId || null : null,
+          targetScope: actualScope,
           title: dto.title.trim(),
           description: dto.description?.trim() || null,
           category: dto.category || 'GENERAL',
@@ -218,6 +243,13 @@ export class DepartmentDocumentsService {
           mimeType: dto.mimeType || null,
           fileSize: dto.fileSize || null,
           uploadedById: actor.userId,
+          ...(actualScope === 'USERS'
+            ? {
+                recipients: {
+                  create: uniqueTargetUsers.map((userId) => ({ userId })),
+                },
+              }
+            : {}),
         },
         include: this.documentInclude(),
       });
@@ -248,65 +280,104 @@ export class DepartmentDocumentsService {
 
   /** Lấy danh sách tài liệu theo đúng Scope phân quyền */
   async findAll(query: QueryDepartmentDocumentDto, actor: AuthenticatedUser) {
-    const where: Prisma.DepartmentDocumentWhereInput = {
-      deletedAt: null,
-    };
+    const andConditions: Prisma.DepartmentDocumentWhereInput[] = [];
+    const personalAccessOr: Prisma.DepartmentDocumentWhereInput[] = [
+      { targetScope: 'USERS', recipients: { some: { userId: actor.userId } } },
+      { targetScope: 'USERS', uploadedById: actor.userId },
+    ];
 
     // 1. Phân quyền xem (Scoping)
     if (this.scope.isGlobalAdmin(actor) || this.isHR(actor)) {
-      // Super Admin & HR: xem được hết (toàn bộ các phòng ban + toàn công ty)
       if (query.departmentId) {
-        where.departmentId = query.departmentId;
+        andConditions.push({ departmentId: query.departmentId });
+      } else {
+        andConditions.push({
+          OR: [
+            { targetScope: { not: 'USERS' } },
+            ...personalAccessOr,
+          ],
+        });
       }
     } else if (this.scope.isRegionAdmin(actor)) {
-      // Admin Miền: xem các phòng ban trong Miền của mình + tài liệu toàn công ty
       const regionDeptIds = (await this.scope.getVisibleDepartmentIds(actor)) || [];
       if (query.departmentId) {
         if (!regionDeptIds.includes(query.departmentId)) {
           throw forbidden('REGION_SCOPE_FORBIDDEN', 'Phòng ban này không thuộc miền quản lý của bạn');
         }
-        where.departmentId = query.departmentId;
+        andConditions.push({ departmentId: query.departmentId });
       } else {
-        where.OR = [
-          { departmentId: { in: regionDeptIds } },
-          { departmentId: null }, // Tài liệu chung toàn công ty
-        ];
+        andConditions.push({
+          OR: [
+            { departmentId: { in: regionDeptIds } },
+            { targetScope: 'COMPANY' },
+            { departmentId: null, targetScope: { not: 'USERS' } },
+            ...personalAccessOr,
+          ],
+        });
       }
     } else {
-      // Leader, Nhân viên (Employee), Kế toán (Accountant):
-      // ĐÚNG YÊU CẦU: CHỈ XEM ĐƯỢC PHÒNG MÌNH (+ tài liệu toàn công ty)
       const userDeptIds = await this.getUserDepartmentIds(actor);
       if (query.departmentId) {
         if (!userDeptIds.includes(query.departmentId)) {
           throw forbidden('DEPARTMENT_SCOPE_FORBIDDEN', 'Bạn chỉ có thể xem tài liệu phòng ban của mình');
         }
-        where.departmentId = query.departmentId;
+        andConditions.push({ departmentId: query.departmentId });
       } else {
-        where.OR = [
-          { departmentId: { in: userDeptIds } },
-          { departmentId: null }, // Tài liệu chung toàn công ty
-        ];
+        andConditions.push({
+          OR: [
+            { departmentId: { in: userDeptIds } },
+            { targetScope: 'COMPANY' },
+            { departmentId: null, targetScope: { not: 'USERS' } },
+            ...personalAccessOr,
+          ],
+        });
       }
+    }
+
+    // 1.5 Bộ lọc phạm vi (Toàn công ty / Phòng ban / Cá nhân)
+    if (query.scope === 'COMPANY') {
+      andConditions.push({
+        OR: [
+          { targetScope: 'COMPANY' },
+          { departmentId: null, targetScope: { not: 'USERS' } },
+        ],
+      });
+    } else if (query.scope === 'DEPARTMENT') {
+      andConditions.push({
+        departmentId: { not: null },
+        targetScope: { not: 'USERS' },
+      });
+    } else if (query.scope === 'PERSONAL') {
+      andConditions.push({
+        targetScope: 'USERS',
+        OR: [
+          { recipients: { some: { userId: actor.userId } } },
+          { uploadedById: actor.userId },
+        ],
+      });
     }
 
     // 2. Bộ lọc danh mục
     if (query.category && query.category !== 'ALL') {
-      where.category = query.category;
+      andConditions.push({ category: query.category });
     }
 
     // 3. Tìm kiếm từ khóa
     if (query.search?.trim()) {
       const s = query.search.trim();
-      where.AND = [
-        {
-          OR: [
-            { title: { contains: s, mode: 'insensitive' } },
-            { fileName: { contains: s, mode: 'insensitive' } },
-            { description: { contains: s, mode: 'insensitive' } },
-          ],
-        },
-      ];
+      andConditions.push({
+        OR: [
+          { title: { contains: s, mode: 'insensitive' } },
+          { fileName: { contains: s, mode: 'insensitive' } },
+          { description: { contains: s, mode: 'insensitive' } },
+        ],
+      });
     }
+
+    const where: Prisma.DepartmentDocumentWhereInput = {
+      deletedAt: null,
+      ...(andConditions.length > 0 ? { AND: andConditions } : {}),
+    };
 
     const page = query.page || 1;
     const limit = query.limit || 50;
@@ -341,7 +412,12 @@ export class DepartmentDocumentsService {
     if (!doc) throw notFound('DOCUMENT_NOT_FOUND', 'Tài liệu không tồn tại');
 
     // Kiểm tra quyền xem
-    if (doc.departmentId) {
+    if (doc.targetScope === 'USERS') {
+      const isRecipient = doc.recipients?.some((r: any) => r.userId === actor.userId);
+      if (!isRecipient && doc.uploadedById !== actor.userId) {
+        throw forbidden('DOCUMENT_SCOPE_FORBIDDEN', 'Bạn không có quyền xem tài liệu cá nhân này');
+      }
+    } else if (doc.departmentId) {
       if (this.scope.isGlobalAdmin(actor) || this.isHR(actor)) {
         // OK
       } else if (this.scope.isRegionAdmin(actor)) {
@@ -434,6 +510,23 @@ export class DepartmentDocumentsService {
           },
         },
       },
+      recipients: {
+        select: {
+          userId: true,
+          user: {
+            select: {
+              id: true,
+              userCode: true,
+              profile: {
+                select: {
+                  fullName: true,
+                  avatarUrl: true,
+                },
+              },
+            },
+          },
+        },
+      },
     };
   }
 
@@ -447,6 +540,14 @@ export class DepartmentDocumentsService {
             fullName: doc.uploadedBy.profile?.fullName || 'Hệ thống',
           }
         : null,
+      recipients: Array.isArray(doc.recipients)
+        ? doc.recipients.map((r: any) => ({
+            id: r.userId,
+            userCode: r.user?.userCode || '',
+            fullName: r.user?.profile?.fullName || r.user?.userCode || 'Nhân viên',
+            avatarUrl: r.user?.profile?.avatarUrl || null,
+          }))
+        : [],
     };
   }
 }

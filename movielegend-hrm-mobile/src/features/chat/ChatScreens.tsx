@@ -1564,6 +1564,118 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
   const [mentionQuery, setMentionQuery] = useState('');
   const [showGroupInfoModal, setShowGroupInfoModal] = useState(false);
   const [groupInfoInitialTab, setGroupInfoInitialTab] = useState<'MAIN' | 'PINNED'>('MAIN');
+  const [memberProfilePopup, setMemberProfilePopup] = useState<{
+    id: string;
+    fullName: string;
+    avatarUrl?: string | null;
+    position?: string;
+    department?: string;
+  } | null>(null);
+  const [openingDirectChat, setOpeningDirectChat] = useState(false);
+
+  function resolveRoleDisplayLabel(emp: any, fallbackRoles?: any[]): string | undefined {
+    const rawPos =
+      emp?.profile?.position?.name ||
+      emp?.position?.name ||
+      (typeof emp?.profile?.position === 'string' ? emp.profile.position : undefined) ||
+      (typeof emp?.position === 'string' ? emp.position : undefined) ||
+      emp?.profile?.jobTitle ||
+      emp?.jobTitle;
+
+    const rawRoles: string[] = [];
+    if (Array.isArray(emp?.roles)) {
+      emp.roles.forEach((r: any) => {
+        const code = r?.role?.code || r?.code || (typeof r === 'string' ? r : '');
+        if (code) rawRoles.push(String(code).toUpperCase());
+      });
+    }
+    if (typeof emp?.role === 'string' && emp.role) {
+      rawRoles.push(emp.role.toUpperCase());
+    }
+    if (Array.isArray(fallbackRoles)) {
+      fallbackRoles.forEach((r: any) => {
+        const code = r?.role?.code || r?.code || (typeof r === 'string' ? r : '');
+        if (code) rawRoles.push(String(code).toUpperCase());
+      });
+    }
+
+    let roleLabel: string | undefined;
+    if (rawRoles.some((c) => c.includes('ADMIN'))) roleLabel = 'Admin';
+    else if (rawRoles.some((c) => c.includes('ACCOUNTANT_LEADER') || c.includes('CHIEF_ACCOUNTANT')))
+      roleLabel = 'Kế toán trưởng';
+    else if (rawRoles.some((c) => c.includes('ACCOUNTANT'))) roleLabel = 'Kế toán';
+    else if (rawRoles.some((c) => c === 'HR' || c.includes('HR'))) roleLabel = 'Nhân sự (HR)';
+    else if (rawRoles.some((c) => c.includes('LEADER'))) roleLabel = 'Leader';
+    else if (rawRoles.some((c) => c.includes('EMPLOYEE'))) roleLabel = 'Nhân viên';
+
+    if (rawPos && roleLabel && !rawPos.toLowerCase().includes(roleLabel.toLowerCase())) {
+      return `${rawPos} (${roleLabel})`;
+    }
+    return rawPos || roleLabel;
+  }
+
+  function handleOpenMemberProfile(
+    targetUserId: string,
+    fallbackName: string,
+    fallbackAvatar?: string | null,
+    fallbackRoles?: any[],
+  ) {
+    if (!targetUserId || targetUserId === user?.id) return;
+    const rawEmployees = Array.isArray(employees.data)
+      ? employees.data
+      : employees.data?.items ?? [];
+    const emp = rawEmployees.find((e: any) => e?.id === targetUserId);
+    const fullName =
+      emp?.profile?.fullName || emp?.fullName || fallbackName || emp?.userCode || 'Thành viên';
+    const avatarUrl = emp?.profile?.avatarUrl || emp?.avatarUrl || fallbackAvatar || null;
+    const position = resolveRoleDisplayLabel(emp, fallbackRoles);
+    const department = emp?.primaryDepartment?.name || emp?.department?.name || undefined;
+    setMemberProfilePopup({
+      id: targetUserId,
+      fullName,
+      avatarUrl,
+      position,
+      department,
+    });
+  }
+
+  async function handleStartDirectFromPopup(target: { id: string; fullName: string }) {
+    if (openingDirectChat) return;
+    setOpeningDirectChat(true);
+    try {
+      const existingDirect = myList.find(
+        (g: any) =>
+          g.type === 'DIRECT' &&
+          (g.otherUserId === target.id ||
+            g.members?.some((m: any) => (m.userId || m.id) === target.id)),
+      );
+      let targetGroupId = existingDirect?.id;
+      if (!targetGroupId) {
+        const res: any = await createDirectChat(target.id);
+        targetGroupId = res?.id || res?.data?.id || res?.group?.id;
+        void queryClient.invalidateQueries({ queryKey: chatKeys.groups() });
+      }
+      setMemberProfilePopup(null);
+      if (targetGroupId && targetGroupId !== groupId) {
+        const basePath = user?.roles?.includes('ADMIN')
+          ? '/admin/chat'
+          : user?.roles?.includes('HR')
+          ? '/hr/chat'
+          : user?.roles?.includes('LEADER')
+          ? '/leader/chat'
+          : '/employee/chat';
+        router.push(`${basePath}/${targetGroupId}?name=${encodeURIComponent(target.fullName)}` as any);
+      }
+    } catch (err) {
+      Toast.show({
+        type: 'error',
+        text1: 'Không thể mở đoạn chat',
+        text2: normalizeApiError(err)?.message || 'Vui lòng thử lại.',
+      });
+    } finally {
+      setOpeningDirectChat(false);
+    }
+  }
 
   const filteredMentionItems = useMemo(() => {
     const normalizeText = (s: string) =>
@@ -2484,15 +2596,34 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
                     <View style={[styles.messageRow, isMine && styles.messageRowMine, !sameAsPrevOlder && { marginTop: 6 }, Platform.OS === 'web' && { transform: [{ scaleY: -1 }] }]}>
                       {!isMine && (
                         !sameAsNextNewer ? (
-                          <View style={[styles.messageBubbleAvatar, { backgroundColor: '#DBEAFE' }]}>
+                          <TouchableOpacity
+                            activeOpacity={0.75}
+                            onPress={() =>
+                              senderId &&
+                              handleOpenMemberProfile(
+                                senderId,
+                                senderName,
+                                msg.sender?.profile?.avatarUrl,
+                                msg.sender?.roles,
+                              )
+                            }
+                            style={[styles.messageBubbleAvatar, { backgroundColor: '#DBEAFE' }]}
+                          >
                             {msg.sender?.profile?.avatarUrl ? (
-                              <Image source={{ uri: msg.sender.profile.avatarUrl }} style={{ width: '100%', height: '100%', borderRadius: 100 }} />
+                              <Image
+                                source={{
+                                  uri:
+                                    resolveImageUrl(msg.sender.profile.avatarUrl) ||
+                                    msg.sender.profile.avatarUrl,
+                                }}
+                                style={{ width: '100%', height: '100%', borderRadius: 100 }}
+                              />
                             ) : (
                               <Text style={[styles.messageBubbleAvatarText, { color: '#102739' }]}>
                                 {getInitials(senderName || 'U')}
                               </Text>
                             )}
-                          </View>
+                          </TouchableOpacity>
                         ) : (
                           <View style={{ width: 28 }} />
                         )
@@ -2541,15 +2672,34 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
                     ]}>
                       {!isMine && (
                         !sameAsNextNewer ? (
-                          <View style={[styles.messageBubbleAvatar, { backgroundColor: '#DBEAFE' }]}>
+                          <TouchableOpacity
+                            activeOpacity={0.75}
+                            onPress={() =>
+                              senderId &&
+                              handleOpenMemberProfile(
+                                senderId,
+                                senderName,
+                                msg.sender?.profile?.avatarUrl,
+                                msg.sender?.roles,
+                              )
+                            }
+                            style={[styles.messageBubbleAvatar, { backgroundColor: '#DBEAFE' }]}
+                          >
                             {msg.sender?.profile?.avatarUrl ? (
-                              <Image source={{ uri: msg.sender.profile.avatarUrl }} style={{ width: '100%', height: '100%', borderRadius: 100 }} />
+                              <Image
+                                source={{
+                                  uri:
+                                    resolveImageUrl(msg.sender.profile.avatarUrl) ||
+                                    msg.sender.profile.avatarUrl,
+                                }}
+                                style={{ width: '100%', height: '100%', borderRadius: 100 }}
+                              />
                             ) : (
                               <Text style={[styles.messageBubbleAvatarText, { color: '#102739' }]}>
                                 {getInitials(senderName || 'U')}
                               </Text>
                             )}
-                          </View>
+                          </TouchableOpacity>
                         ) : (
                           <View style={{ width: 28 }} />
                         )
@@ -3500,6 +3650,74 @@ export function ChatRoomScreen({ groupId, groupName }: { groupId: string; groupN
             </Modal>
           );
         })()}
+
+        {/* Member Profile Quick Popup (Tap on avatar in chat) */}
+        <Modal
+          visible={Boolean(memberProfilePopup)}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setMemberProfilePopup(null)}
+        >
+          <Pressable
+            style={styles.memberPopupBackdrop}
+            onPress={() => setMemberProfilePopup(null)}
+          >
+            <Pressable style={styles.memberPopupCard} onPress={(e) => e.stopPropagation?.()}>
+              {memberProfilePopup && (
+                <>
+                  <View style={styles.memberPopupAvatarWrap}>
+                    {memberProfilePopup.avatarUrl && resolveImageUrl(memberProfilePopup.avatarUrl) ? (
+                      <Image
+                        source={{ uri: resolveImageUrl(memberProfilePopup.avatarUrl)! }}
+                        style={styles.memberPopupAvatarImg}
+                      />
+                    ) : (
+                      <View style={styles.memberPopupAvatarFallback}>
+                        <Text style={styles.memberPopupAvatarInitials}>
+                          {getInitials(memberProfilePopup.fullName)}
+                        </Text>
+                      </View>
+                    )}
+                    {getRoomUserPresence(memberProfilePopup.id).isOnline && (
+                      <View style={styles.memberPopupOnlineDot} />
+                    )}
+                  </View>
+
+                  <Text style={styles.memberPopupName}>{memberProfilePopup.fullName}</Text>
+
+                  {(memberProfilePopup.position || memberProfilePopup.department) && (
+                    <Text style={styles.memberPopupRole}>
+                      {[memberProfilePopup.position, memberProfilePopup.department]
+                        .filter(Boolean)
+                        .join(' • ')}
+                    </Text>
+                  )}
+
+                  {currentGroup?.type !== 'DIRECT' && (
+                    <TouchableOpacity
+                      style={[
+                        styles.memberPopupMessageBtn,
+                        openingDirectChat && { opacity: 0.6 },
+                      ]}
+                      activeOpacity={0.8}
+                      disabled={openingDirectChat}
+                      onPress={() => void handleStartDirectFromPopup(memberProfilePopup)}
+                    >
+                      {openingDirectChat ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <>
+                          <MaterialCommunityIcons name="message-text" size={18} color="#FFFFFF" />
+                          <Text style={styles.memberPopupMessageBtnText}>Nhắn tin</Text>
+                        </>
+                      )}
+                    </TouchableOpacity>
+                  )}
+                </>
+              )}
+            </Pressable>
+          </Pressable>
+        </Modal>
 
         {/* Forward Message Modal */}
         <Modal
@@ -5008,6 +5226,89 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#334155',
     marginTop: 1,
+  },
+  memberPopupBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 28,
+  },
+  memberPopupCard: {
+    width: '100%',
+    maxWidth: 320,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    paddingVertical: 24,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.16,
+    shadowRadius: 18,
+    elevation: 10,
+  },
+  memberPopupAvatarWrap: {
+    position: 'relative',
+    marginBottom: 12,
+  },
+  memberPopupAvatarImg: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    backgroundColor: '#E2E8F0',
+  },
+  memberPopupAvatarFallback: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    backgroundColor: '#DBEAFE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  memberPopupAvatarInitials: {
+    fontSize: 26,
+    fontWeight: '700',
+    color: '#102739',
+  },
+  memberPopupOnlineDot: {
+    position: 'absolute',
+    bottom: 2,
+    right: 2,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#22C55E',
+    borderWidth: 2.5,
+    borderColor: '#FFFFFF',
+  },
+  memberPopupName: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#0F172A',
+    textAlign: 'center',
+  },
+  memberPopupRole: {
+    fontSize: 13.5,
+    color: '#64748B',
+    marginTop: 4,
+    textAlign: 'center',
+  },
+  memberPopupMessageBtn: {
+    marginTop: 18,
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#0084FF',
+    paddingVertical: 12,
+    borderRadius: 14,
+  },
+  memberPopupMessageBtnText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   chatInput: {
     backgroundColor: '#F1F5F9',
