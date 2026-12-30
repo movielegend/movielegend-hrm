@@ -113,9 +113,32 @@ function resolveImageUrl(uri?: string | null): string | null {
 
 function getUserDisplayName(user: any): string {
   if (!user) return 'Ẩn danh';
-  const isAdmin = user.roles?.some((r: any) => r.role?.code?.toUpperCase().includes('ADMIN'));
-  if (isAdmin) return 'Admin';
-  return user.profile?.fullName || user.userCode || 'Ẩn danh';
+  const fullName = user.profile?.fullName?.trim();
+  const roles = Array.isArray(user.roles) ? user.roles : [];
+  const adminRoles = roles.filter((r: any) =>
+    r?.role?.code?.toUpperCase().includes('ADMIN'),
+  );
+  if (adminRoles.length > 0) {
+    const isGlobalAdmin = adminRoles.some(
+      (r: any) =>
+        r?.role?.code?.toUpperCase() === 'SUPER_ADMIN' ||
+        r?.scopeType === 'GLOBAL' ||
+        !r?.scopeType,
+    );
+    if (!isGlobalAdmin) {
+      const regionRole = adminRoles.find((r: any) => r?.regionName || r?.region?.name);
+      const regionName = regionRole?.regionName || regionRole?.region?.name;
+      if (fullName && fullName.toLowerCase() !== 'admin') {
+        return fullName;
+      }
+      if (regionName) {
+        return /^admin\b/i.test(regionName) ? regionName : `Admin ${regionName}`;
+      }
+      return fullName || 'Admin Miền';
+    }
+    return fullName || 'Admin';
+  }
+  return fullName || user.userCode || 'Ẩn danh';
 }
 
 function getInitials(name: string): string {

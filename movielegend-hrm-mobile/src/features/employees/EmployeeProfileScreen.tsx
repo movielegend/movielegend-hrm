@@ -644,7 +644,7 @@ export function EmployeeProfileScreen() {
                 style={styles.editContactBtn}
                 onPress={() => {
                   setShowPersonalInfoModal(false);
-                  setIsEditing(true);
+                  setTimeout(() => setIsEditing(true), 280);
                 }}
               >
                 <Ionicons name="pencil-outline" size={16} color="#FFFFFF" />

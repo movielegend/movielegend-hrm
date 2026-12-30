@@ -536,7 +536,7 @@ export function LeaderProfileScreen() {
                 style={styles.editContactBtn}
                 onPress={() => {
                   setShowPersonalInfoModal(false);
-                  setIsEditing(true);
+                  setTimeout(() => setIsEditing(true), 280);
                 }}
               >
                 <Ionicons name="pencil-outline" size={16} color="#FFFFFF" />
@@ -556,6 +556,8 @@ export function LeaderProfileScreen() {
         initialFullName={user?.fullName || ''}
         initialPhone={user?.phone || ''}
         initialEmail={user?.email || ''}
+        initialIdCardFrontUrl={user?.idCardFrontUrl || ''}
+        initialIdCardBackUrl={user?.idCardBackUrl || ''}
       />
       <ChangePasswordModal
         visible={isChangingPassword}

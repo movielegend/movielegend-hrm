@@ -16,6 +16,66 @@ export class NewsfeedService {
     private realtimeEvents: RealtimeEventsService,
   ) {}
 
+  private async enrichAuthorsRegionInfo<T>(data: T): Promise<T> {
+    const users: any[] = [];
+    const collectUser = (u: any) => {
+      if (u && typeof u === 'object' && Array.isArray(u.roles)) {
+        users.push(u);
+      }
+    };
+    const visitPost = (p: any) => {
+      if (!p || typeof p !== 'object') return;
+      collectUser(p.author);
+      if (Array.isArray(p.comments)) {
+        p.comments.forEach((c: any) => {
+          collectUser(c.author);
+          if (Array.isArray(c.replies)) {
+            c.replies.forEach((r: any) => collectUser(r.author));
+          }
+        });
+      }
+      if (Array.isArray(p.likes)) {
+        p.likes.forEach((l: any) => collectUser(l.user));
+      }
+    };
+
+    if (Array.isArray(data)) {
+      data.forEach(visitPost);
+    } else if (data && typeof data === 'object') {
+      if ('author' in data || 'comments' in data) {
+        visitPost(data);
+      }
+    }
+
+    const regionIds = Array.from(
+      new Set(
+        users.flatMap((u) =>
+          (u.roles || [])
+            .filter((r: any) => r?.scopeType === 'REGION' && r?.scopeId)
+            .map((r: any) => String(r.scopeId)),
+        ),
+      ),
+    );
+
+    if (regionIds.length === 0) return data;
+
+    const regions = await this.prisma.region.findMany({
+      where: { id: { in: regionIds } },
+      select: { id: true, name: true },
+    });
+    const regionMap = new Map(regions.map((rg) => [rg.id, rg.name]));
+
+    for (const u of users) {
+      for (const r of u.roles || []) {
+        if (r?.scopeType === 'REGION' && r?.scopeId && regionMap.has(String(r.scopeId))) {
+          r.regionName = regionMap.get(String(r.scopeId));
+        }
+      }
+    }
+
+    return data;
+  }
+
   async createPost(user: AuthenticatedUser, dto: CreateNewsfeedPostDto) {
     let status: 'PENDING' | 'APPROVED' = 'PENDING';
     const isAdmin = user.permissions.includes('admin') || user.roles.includes('ADMIN') || user.roles.includes('SYSTEM_ADMIN') || user.roles.includes('HR');
@@ -106,13 +166,13 @@ export class NewsfeedService {
       }
     }
 
-    return post;
+    return this.enrichAuthorsRegionInfo(post);
   }
 
   async getPosts(departmentId?: string) {
     const where = { status: 'APPROVED' as const };
       
-    return this.prisma.newsfeedPost.findMany({
+    const posts = await this.prisma.newsfeedPost.findMany({
       where,
       orderBy: { createdAt: 'desc' },
       include: {
@@ -125,6 +185,7 @@ export class NewsfeedService {
         }
       }
     });
+    return this.enrichAuthorsRegionInfo(posts);
   }
 
   async getPendingPosts(user: AuthenticatedUser, departmentId?: string) {
@@ -171,7 +232,7 @@ export class NewsfeedService {
        depFilter = departmentId;
     }
 
-    return this.prisma.newsfeedPost.findMany({
+    const pendingPosts = await this.prisma.newsfeedPost.findMany({
       where: { 
         status: 'PENDING',
         departmentId: depFilter
@@ -179,10 +240,11 @@ export class NewsfeedService {
       orderBy: { createdAt: 'desc' },
       include: {
         author: {
-          select: { id: true, userCode: true, profile: { select: { fullName: true, avatarUrl: true } } }
+          select: { id: true, userCode: true, roles: { include: { role: true } }, profile: { select: { fullName: true, avatarUrl: true } } }
         }
       }
     });
+    return this.enrichAuthorsRegionInfo(pendingPosts);
   }
 
   async approvePost(id: string, user: AuthenticatedUser, dto: ApprovePostDto) {
@@ -311,7 +373,7 @@ export class NewsfeedService {
       }
     });
     if (!post) throw new NotFoundException('Post not found');
-    return post;
+    return this.enrichAuthorsRegionInfo(post);
   }
 
   async likePost(userId: string, postId: string) {
@@ -402,9 +464,38 @@ export class NewsfeedService {
         const isHr = actorRoles.some((r) => r === 'HR' || r.includes('HR'));
         const isLeader = actorRoles.some((r) => r.includes('LEADER'));
 
-        const commenterName = isAdmin
-          ? 'Admin'
-          : (comment.author?.profile?.fullName || comment.author?.userCode || 'Người dùng');
+        const authorRolesList = Array.isArray(comment.author?.roles) ? comment.author.roles : [];
+        const regionAdminRole = authorRolesList.find(
+          (r: any) =>
+            r?.role?.code?.toUpperCase().includes('ADMIN') &&
+            r?.scopeType === 'REGION' &&
+            r?.scopeId,
+        );
+        const isGlobalAdminRole = authorRolesList.some(
+          (r: any) =>
+            r?.role?.code?.toUpperCase().includes('ADMIN') &&
+            (r?.role?.code?.toUpperCase() === 'SUPER_ADMIN' || r?.scopeType === 'GLOBAL' || !r?.scopeType),
+        );
+
+        const rawFullName = comment.author?.profile?.fullName?.trim();
+        let commenterName = rawFullName || comment.author?.userCode || 'Người dùng';
+        if (isGlobalAdminRole) {
+          commenterName = rawFullName || 'Admin';
+        } else if (regionAdminRole?.scopeId) {
+          if (rawFullName && rawFullName.toLowerCase() !== 'admin') {
+            commenterName = rawFullName;
+          } else {
+            const rg = await this.prisma.region.findUnique({
+              where: { id: String(regionAdminRole.scopeId) },
+              select: { name: true },
+            });
+            commenterName = rg?.name
+              ? (/^admin\b/i.test(rg.name) ? rg.name : `Admin ${rg.name}`)
+              : (rawFullName || 'Admin Miền');
+          }
+        } else if (isAdmin) {
+          commenterName = rawFullName || 'Admin';
+        }
 
         const snippet = `${dto.content.substring(0, 60)}${dto.content.length > 60 ? '...' : ''}`;
 

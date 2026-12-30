@@ -11,11 +11,14 @@ import {
   Platform,
   ScrollView,
 } from 'react-native';
+import { useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../api/client';
 import { uploadFile } from '../../../api/uploads.api';
 import { useAuth } from '../../../providers/AuthProvider';
 import { CustomAlert } from '../../../components/CustomAlert';
 import { IdCardImagePicker } from '../../../components/common/IdCardImagePicker';
+import { newsfeedKeys } from '../../../constants/queryKeys';
+import { resolveFileUrl } from '../../../utils/url';
 
 export interface EditProfileModalProps {
   visible: boolean;
@@ -46,17 +49,27 @@ export function EditProfileModal({
   const [idCardFrontUri, setIdCardFrontUri] = useState<string | null>(null);
   const [idCardBackUri, setIdCardBackUri] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const { reloadProfile } = useAuth();
+  const queryClient = useQueryClient();
+
+  const resolvedInitialFront = initialIdCardFrontUrl
+    ? resolveFileUrl(initialIdCardFrontUrl) || initialIdCardFrontUrl
+    : null;
+  const resolvedInitialBack = initialIdCardBackUrl
+    ? resolveFileUrl(initialIdCardBackUrl) || initialIdCardBackUrl
+    : null;
 
   useEffect(() => {
     if (visible) {
+      setErrorMsg(null);
       setEditForm({
         fullName: initialFullName || initialName || '',
         phone: initialPhone || '',
         email: initialEmail || '',
       });
-      setIdCardFrontUri(initialIdCardFrontUrl || null);
-      setIdCardBackUri(initialIdCardBackUrl || null);
+      setIdCardFrontUri(resolvedInitialFront);
+      setIdCardBackUri(resolvedInitialBack);
     }
   }, [
     visible,
@@ -64,27 +77,28 @@ export function EditProfileModal({
     initialName,
     initialPhone,
     initialEmail,
-    initialIdCardFrontUrl,
-    initialIdCardBackUrl,
+    resolvedInitialFront,
+    resolvedInitialBack,
   ]);
 
   const handleSave = async () => {
     const trimmedFullName = editForm.fullName.trim();
     const trimmedPhone = editForm.phone.trim();
     const trimmedEmail = editForm.email.trim();
+    setErrorMsg(null);
 
     if (!trimmedFullName) {
-      CustomAlert.alert('Thông báo', 'Vui lòng nhập họ và tên.');
+      setErrorMsg('Vui lòng nhập họ và tên.');
       return;
     }
 
     if (!trimmedPhone) {
-      CustomAlert.alert('Thông báo', 'Vui lòng nhập số điện thoại.');
+      setErrorMsg('Vui lòng nhập số điện thoại.');
       return;
     }
 
     if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      CustomAlert.alert('Thông báo', 'Địa chỉ email không đúng định dạng.');
+      setErrorMsg('Địa chỉ email không đúng định dạng.');
       return;
     }
 
@@ -103,7 +117,7 @@ export function EditProfileModal({
           purpose: 'EMPLOYEE_DOCUMENT',
         });
         nextFrontUrl = uploaded.fileUrl;
-      } else if (idCardFrontUri !== (initialIdCardFrontUrl || null)) {
+      } else if (idCardFrontUri !== resolvedInitialFront) {
         nextFrontUrl = idCardFrontUri;
       }
 
@@ -116,7 +130,7 @@ export function EditProfileModal({
           purpose: 'EMPLOYEE_DOCUMENT',
         });
         nextBackUrl = uploaded.fileUrl;
-      } else if (idCardBackUri !== (initialIdCardBackUrl || null)) {
+      } else if (idCardBackUri !== resolvedInitialBack) {
         nextBackUrl = idCardBackUri;
       }
 
@@ -129,16 +143,13 @@ export function EditProfileModal({
         ...(nextBackUrl !== undefined ? { idCardBackUrl: nextBackUrl ?? '' } : {}),
       });
       await reloadProfile();
-      CustomAlert.alert('Thành công', 'Cập nhật thông tin thành công.', [
-        {
-          text: 'OK',
-          onPress: () => {
-            onClose();
-          },
-        },
-      ]);
+      void queryClient.invalidateQueries({ queryKey: newsfeedKeys.all });
+      onClose();
+      setTimeout(() => {
+        CustomAlert.alert('Thành công', 'Cập nhật thông tin thành công.');
+      }, 320);
     } catch (error: any) {
-      CustomAlert.alert('Lỗi', error?.response?.data?.message || 'Không thể cập nhật thông tin');
+      setErrorMsg(error?.response?.data?.message || 'Không thể cập nhật thông tin');
     } finally {
       setIsSaving(false);
     }
@@ -212,6 +223,12 @@ export function EditProfileModal({
                 disabled={isSaving}
               />
             </View>
+
+            {errorMsg ? (
+              <View style={styles.errorBanner}>
+                <Text style={styles.errorBannerText}>{errorMsg}</Text>
+              </View>
+            ) : null}
 
             <View style={styles.modalActions}>
               <Pressable style={styles.btnCancel} onPress={onClose} disabled={isSaving}>
@@ -322,5 +339,19 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
     color: '#fff',
+  },
+  errorBanner: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  errorBannerText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#DC2626',
   },
 });

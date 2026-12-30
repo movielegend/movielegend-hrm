@@ -538,7 +538,7 @@ export function AdminProfileScreen() {
                 style={styles.editContactBtn}
                 onPress={() => {
                   setShowPersonalInfoModal(false);
-                  setIsEditing(true);
+                  setTimeout(() => setIsEditing(true), 280);
                 }}
               >
                 <MaterialCommunityIcons name="pencil-outline" size={18} color="#FFFFFF" />
@@ -556,6 +556,8 @@ export function AdminProfileScreen() {
         initialFullName={user?.fullName || ''}
         initialPhone={user?.phone || ''}
         initialEmail={user?.email || ''}
+        initialIdCardFrontUrl={user?.idCardFrontUrl || ''}
+        initialIdCardBackUrl={user?.idCardBackUrl || ''}
       />
       <ChangePasswordModal visible={isChangingPassword} onClose={() => setIsChangingPassword(false)} />
       <DeleteAccountModal visible={isDeleting} onClose={() => setIsDeleting(false)} />
