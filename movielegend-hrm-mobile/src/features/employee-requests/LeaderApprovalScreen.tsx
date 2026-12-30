@@ -1,5 +1,6 @@
 import { ApprovalProgressLine } from './components/ApprovalProgressLine';
 import { WorkAdvanceForm01View } from './components/WorkAdvanceForm01View';
+import { computeOtDurationText } from './otDuration';
 import React, { useState, useRef, useCallback, useMemo } from 'react';
 import { useAppAlert } from '../../contexts/AlertContext';
 import { StyleSheet, Text, View, Pressable, ScrollView, TextInput, KeyboardAvoidingView, Platform, Image, TouchableOpacity, RefreshControl, Modal, StatusBar } from 'react-native';
@@ -1358,7 +1359,13 @@ export function LeaderApprovalScreen() {
         )}
 
         {/* OVERTIME */}
-        {request.type === 'OVERTIME' && (
+        {request.type === 'OVERTIME' && (() => {
+          const otDurationText = computeOtDurationText(
+            meta.startTime,
+            meta.endTime,
+            meta.validOtMinutes,
+          );
+          return (
           <View style={[styles.card, shadows.sm]}>
             <Text style={styles.metaSectionTitle}>Thông tin làm thêm giờ (OT)</Text>
 
@@ -1387,25 +1394,60 @@ export function LeaderApprovalScreen() {
               </View>
             ) : null}
 
-            {meta.validOtMinutes ? (
-              <View style={styles.metaRow}>
-                <Text style={styles.metaLabel}>Thời gian hợp lệ</Text>
-                <Text style={[styles.metaValue, { color: '#2563EB', fontWeight: '700' }]}>
-                  {Math.floor(meta.validOtMinutes / 60)}h {meta.validOtMinutes % 60}p
-                </Text>
-              </View>
-            ) : null}
-
             {(meta.startTime || meta.endTime) ? (
-              <View style={[styles.metaRow, { borderBottomWidth: 0, paddingBottom: 0 }]}>
+              <View
+                style={[
+                  styles.metaRow,
+                  !otDurationText && { borderBottomWidth: 0, paddingBottom: 0 },
+                ]}
+              >
                 <Text style={styles.metaLabel}>Khung giờ OT</Text>
                 <Text style={styles.metaValue}>
                   {formatTimeStr(meta.startTime)} - {formatTimeStr(meta.endTime)}
                 </Text>
               </View>
             ) : null}
+
+            {otDurationText ? (
+              <View style={[styles.metaRow, !(meta.isUnscheduledDay || meta.hasLeaveOnDate || meta.hasCompensatoryOnDate) && { borderBottomWidth: 0, paddingBottom: 0 }]}>
+                <Text style={styles.metaLabel}>Tổng thời gian OT</Text>
+                <Text style={[styles.metaValue, { color: '#2563EB', fontWeight: '700' }]}>
+                  {otDurationText}
+                </Text>
+              </View>
+            ) : null}
+
+            {(meta.isUnscheduledDay || meta.hasLeaveOnDate || meta.hasCompensatoryOnDate) ? (
+              <View style={{ marginTop: 8, gap: 6 }}>
+                {meta.isUnscheduledDay ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#F1F5F9', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}>
+                    <MaterialCommunityIcons name="calendar-blank-outline" size={15} color="#475569" />
+                    <Text style={{ fontSize: 12.5, color: '#334155', fontWeight: '600' }}>
+                      Ngày chưa được phân ca (OT ngoài lịch)
+                    </Text>
+                  </View>
+                ) : null}
+                {meta.hasLeaveOnDate ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FEF3C7', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}>
+                    <MaterialCommunityIcons name="alert-outline" size={15} color="#B45309" />
+                    <Text style={{ fontSize: 12.5, color: '#92400E', fontWeight: '600' }}>
+                      Nhân sự có đơn Nghỉ phép trong ngày này
+                    </Text>
+                  </View>
+                ) : null}
+                {meta.hasCompensatoryOnDate ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#E0F2FE', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}>
+                    <MaterialCommunityIcons name="calendar-sync-outline" size={15} color="#0369A1" />
+                    <Text style={{ fontSize: 12.5, color: '#075985', fontWeight: '600' }}>
+                      Nhân sự có lịch Làm bù trong ngày này
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
           </View>
-        )}
+          );
+        })()}
 
         {/* BUSINESS_TRIP */}
         {request.type === 'BUSINESS_TRIP' && (

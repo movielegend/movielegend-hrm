@@ -1,7 +1,12 @@
 import { apiClient, unwrapData } from './client';
 import type { ApiResponse } from '../types/api.types';
 
-export type AccountantRoleType = 'ACCOUNTANT_LEAD' | 'ACCOUNTANT_PAYROLL' | 'ACCOUNTANT_TAX' | 'ACCOUNTANT_GENERAL';
+export type AccountantRoleType =
+  | 'ACCOUNTANT_LEAD'
+  | 'ACCOUNTANT_PAYROLL'
+  | 'ACCOUNTANT_TAX'
+  | 'ACCOUNTANT_GENERAL'
+  | 'ACCOUNTANT_WAREHOUSE';
 
 export interface AccountantAssignmentPayload {
   userId: string;

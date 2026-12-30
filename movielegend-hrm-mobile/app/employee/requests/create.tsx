@@ -16,7 +16,9 @@ import { shadows } from '../../../src/theme/shadows';
 import { createEmployeeRequest, getMyEmployeeRequests } from '../../../src/api/employee-requests.api';
 import type { EmployeeRequestType, EmployeeRequest } from '../../../src/types/request.types';
 import { useAuth } from '../../../src/providers/AuthProvider';
-import { getShifts, getMySchedule } from '../../../src/api/shifts.api';
+import { getShifts } from '../../../src/api/shifts.api';
+import { useMySchedule } from '../../../src/hooks/useShifts';
+import { toIsoDate } from '../../../src/utils/date-time';
 import type { Shift, ShiftAssignment } from '../../../src/types/shift.types';
 import { getScopedEmployees } from '../../../src/api/employees.api';
 import { getDepartment } from '../../../src/api/departments.api';
@@ -415,8 +417,10 @@ export default function CreateRequestScreen() {
   const [isFullScreenPhoto, setIsFullScreenPhoto] = useState(false);
   const [fullScreenPhotoUri, setFullScreenPhotoUri] = useState<string | null>(null);
   const [apiShifts, setApiShifts] = useState<Shift[]>([]);
-  const [mySchedule, setMySchedule] = useState<ShiftAssignment[]>([]);
-  const [isLoadingSchedule, setIsLoadingSchedule] = useState(false);
+  const myScheduleQuery = useMySchedule();
+  const mySchedule: ShiftAssignment[] = myScheduleQuery.data ?? [];
+  const isLoadingSchedule = myScheduleQuery.isLoading;
+  const [myOtContextRequests, setMyOtContextRequests] = useState<any[]>([]);
   const [apiEmployees, setApiEmployees] = useState<any[]>([]);
   const [isLoadingEmployees, setIsLoadingEmployees] = useState(false);
   const [employeeSearchQuery, setEmployeeSearchQuery] = useState('');
@@ -683,25 +687,23 @@ export default function CreateRequestScreen() {
         .then(setApiShifts)
         .catch(err => console.log('Error fetching shifts', err));
     }
-    if (isLateOrEarly || isExplanation) {
-      setIsLoadingSchedule(true);
-      getMySchedule()
+    if (isOvertime) {
+      getMyEmployeeRequests({ limit: 50 })
         .then((res) => {
-          setMySchedule(res || []);
+          setMyOtContextRequests(res?.items || []);
         })
-        .catch(err => console.log('Error fetching my schedule', err))
-        .finally(() => setIsLoadingSchedule(false));
+        .catch(err => console.log('Error fetching OT context requests', err));
     }
     void fetchEmployeesList();
   }, [isLateOrEarly, isLeave, isExplanation, isOvertime, isCompensatory, fetchEmployeesList]);
 
   const assignedShiftsForDate = useMemo(() => {
     if (!fromDate) return [];
-    const targetDateStr = formatLocalDateYMD(fromDate);
+    const targetDateStr = toIsoDate(fromDate) || formatLocalDateYMD(fromDate);
     const matches = mySchedule.filter(item => {
       if (!item.workDate) return false;
-      const dStr = formatLocalDateYMD(new Date(item.workDate));
-      return dStr === targetDateStr && (item.status === 'ASSIGNED' || !item.status);
+      const dStr = toIsoDate(item.workDate) || formatLocalDateYMD(new Date(item.workDate));
+      return dStr === targetDateStr && item.status !== 'CANCELLED';
     });
     const result: Shift[] = [];
     matches.forEach(m => {
@@ -712,6 +714,62 @@ export default function CreateRequestScreen() {
     return result;
   }, [mySchedule, fromDate]);
 
+  const otScheduleContext = useMemo(() => {
+    if (!isOvertime || !fromDate) {
+      return {
+        isUnscheduled: false,
+        leaveOnDate: null as any,
+        compensatoryOnDate: null as any,
+      };
+    }
+    const targetYmd = formatLocalDateYMD(fromDate);
+    const activeRequests = myOtContextRequests.filter(
+      (r) => r.status === 'APPROVED' || r.status === 'PENDING',
+    );
+
+    const leaveOnDate = activeRequests.find((r) => {
+      if (r.type !== 'LEAVE') return false;
+      const meta: any = r.attachmentMetadata || {};
+      const startRaw = meta.fromDate || r.createdAt;
+      if (!startRaw) return false;
+      const startYmd = formatLocalDateYMD(new Date(startRaw));
+      const endYmd = meta.toDate ? formatLocalDateYMD(new Date(meta.toDate)) : startYmd;
+      return targetYmd >= startYmd && targetYmd <= endYmd;
+    }) || null;
+
+    const compensatoryOnDate = activeRequests.find((r) => {
+      const meta: any = r.attachmentMetadata || {};
+      const isComp =
+        meta.requestType === 'COMPENSATORY_WORK' ||
+        String(r.title || '').includes('[LÀM BÙ]');
+      if (!isComp) return false;
+      if (Array.isArray(meta.compensationShifts)) {
+        return meta.compensationShifts.some((s: any) => {
+          if (!s?.date) return false;
+          const dStr = /^\d{4}-\d{2}-\d{2}$/.test(String(s.date))
+            ? String(s.date)
+            : formatLocalDateYMD(new Date(s.date));
+          return dStr === targetYmd;
+        });
+      }
+      if (meta.compensatoryDate) {
+        const dStr = /^\d{4}-\d{2}-\d{2}$/.test(String(meta.compensatoryDate))
+          ? String(meta.compensatoryDate)
+          : formatLocalDateYMD(new Date(meta.compensatoryDate));
+        return dStr === targetYmd;
+      }
+      return false;
+    }) || null;
+
+    const isUnscheduled = assignedShiftsForDate.length === 0 && !compensatoryOnDate;
+
+    return {
+      isUnscheduled,
+      leaveOnDate,
+      compensatoryOnDate,
+    };
+  }, [isOvertime, fromDate, myOtContextRequests, assignedShiftsForDate]);
+
   useEffect(() => {
     if (isLateOrEarly || isExplanation) {
       if (assignedShiftsForDate.length === 1) {
@@ -721,15 +779,39 @@ export default function CreateRequestScreen() {
       } else if (shift && !assignedShiftsForDate.some(s => s.id === shift.id)) {
         setShift(null);
       }
+    } else if (isOvertime) {
+      if (otScheduleContext.isUnscheduled) {
+        setShift(null);
+      } else if (otScheduleContext.leaveOnDate && !otScheduleContext.compensatoryOnDate) {
+        // Ngày đã xin nghỉ phép (không phải ngày đi làm bù) -> không tự động gắn ca đã nghỉ
+        setShift(null);
+      } else if (assignedShiftsForDate.length >= 1) {
+        if (!shift || !assignedShiftsForDate.some(s => s.id === shift.id)) {
+          setShift(assignedShiftsForDate[0] || null);
+        }
+      } else {
+        setShift(null);
+      }
     }
-  }, [isLateOrEarly, isExplanation, assignedShiftsForDate]);
+  }, [
+    isLateOrEarly,
+    isExplanation,
+    isOvertime,
+    assignedShiftsForDate,
+    otScheduleContext.isUnscheduled,
+    otScheduleContext.leaveOnDate,
+    otScheduleContext.compensatoryOnDate,
+  ]);
 
   const displayedShifts = useMemo(() => {
     if (isLateOrEarly || isExplanation) {
       return assignedShiftsForDate;
     }
+    if (isOvertime && assignedShiftsForDate.length > 0) {
+      return assignedShiftsForDate;
+    }
     return apiShifts;
-  }, [isLateOrEarly, isExplanation, assignedShiftsForDate, apiShifts]);
+  }, [isLateOrEarly, isExplanation, isOvertime, assignedShiftsForDate, apiShifts]);
 
   // Tự động tìm nạp các đơn nghỉ phép đã duyệt trong 14 ngày gần nhất khi tạo đơn Làm bù
   React.useEffect(() => {
@@ -1592,6 +1674,27 @@ export default function CreateRequestScreen() {
         showAlert('Lỗi', 'Chỉ được phép tạo đơn làm thêm giờ (OT) trong vòng 3 ngày kể từ ngày OT. Đơn của bạn đã quá hạn.');
         return;
       }
+
+      // Kiểm tra trùng giờ với ca làm bù nếu ngày chọn OT là ngày đi làm bù
+      const compShiftForOverlap = shift || (otScheduleContext.compensatoryOnDate ? assignedShiftsForDate[0] : null);
+      if (otScheduleContext.compensatoryOnDate && compShiftForOverlap?.startTime && compShiftForOverlap?.endTime && startTime && endTime) {
+        const compStart = parseTimeToMinutes(compShiftForOverlap.startTime);
+        let compEnd = parseTimeToMinutes(compShiftForOverlap.endTime);
+        if (compEnd <= compStart) compEnd += 1440;
+
+        const otStart = startTime.getHours() * 60 + startTime.getMinutes();
+        let otEnd = endTime.getHours() * 60 + endTime.getMinutes();
+        if (otEnd <= otStart) otEnd += 1440;
+
+        const hasOverlap = Math.max(compStart, otStart) < Math.min(compEnd, otEnd);
+        if (hasOverlap) {
+          showAlert(
+            'Trùng khung giờ làm bù',
+            `Khung giờ OT bạn chọn đang trùng với ca làm bù ${compShiftForOverlap.name} (${compShiftForOverlap.startTime} - ${compShiftForOverlap.endTime}). Vui lòng chọn giờ OT ngoài ca làm bù.`,
+          );
+          return;
+        }
+      }
     }
     if (isExplanation) {
       if (!explanationType) {
@@ -1795,6 +1898,9 @@ export default function CreateRequestScreen() {
             estimatedOtMinutes: otDuration.totalMinutes,
             estimatedOtHours: otDuration.hoursDecimal,
           } : {}),
+          isUnscheduledDay: otScheduleContext.isUnscheduled,
+          hasLeaveOnDate: Boolean(otScheduleContext.leaveOnDate),
+          hasCompensatoryOnDate: Boolean(otScheduleContext.compensatoryOnDate),
         } : {}),
         ...(shift ? { shiftName: shift.name, shiftId: shift.id } : {}),
         ...(explanationType ? { explanationType } : {}),
@@ -3130,10 +3236,38 @@ export default function CreateRequestScreen() {
                 </View>
                 <Pressable style={styles.inputBox} onPress={() => setShowShiftModal(true)}>
                   <Text style={[styles.inputText, !shift && styles.inputPlaceholder]}>
-                    {shift ? `${shift.name} (${shift.startTime} - ${shift.endTime})` : 'Chọn ca làm việc (Nếu làm thêm gắn với ca)'}
+                    {shift
+                      ? `${otScheduleContext.compensatoryOnDate ? '[Ca làm bù] ' : ''}${shift.name} (${shift.startTime} - ${shift.endTime})`
+                      : otScheduleContext.isUnscheduled
+                        ? 'Ngày chưa có ca phân (OT ngoài lịch)'
+                        : 'Chọn ca làm việc (Nếu làm thêm gắn với ca)'}
                   </Text>
                   <MaterialCommunityIcons name="chevron-down" size={20} color="#64748B" />
                 </Pressable>
+                {otScheduleContext.isUnscheduled ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, backgroundColor: '#F1F5F9', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}>
+                    <MaterialCommunityIcons name="information-outline" size={15} color="#475569" />
+                    <Text style={{ flex: 1, fontSize: 12, color: '#475569', lineHeight: 16 }}>
+                      Ngày này chưa được phân ca — toàn bộ khung giờ đăng ký sẽ tính là OT.
+                    </Text>
+                  </View>
+                ) : null}
+                {otScheduleContext.leaveOnDate && !otScheduleContext.compensatoryOnDate ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, backgroundColor: '#FEF3C7', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}>
+                    <MaterialCommunityIcons name="alert-outline" size={15} color="#B45309" />
+                    <Text style={{ flex: 1, fontSize: 12, color: '#92400E', lineHeight: 16 }}>
+                      Bạn đang có đơn Nghỉ phép vào ngày này nên hệ thống không tự gắn ca đã nghỉ.
+                    </Text>
+                  </View>
+                ) : null}
+                {otScheduleContext.compensatoryOnDate ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, backgroundColor: '#E0F2FE', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}>
+                    <MaterialCommunityIcons name="calendar-sync-outline" size={15} color="#0369A1" />
+                    <Text style={{ flex: 1, fontSize: 12, color: '#075985', lineHeight: 16 }}>
+                      Ngày này có lịch Làm bù — vui lòng đăng ký giờ OT ngoài khung giờ ca làm bù.
+                    </Text>
+                  </View>
+                ) : null}
               </View>
 
               {/* Khung giờ làm thêm: Từ giờ -> Đến giờ */}

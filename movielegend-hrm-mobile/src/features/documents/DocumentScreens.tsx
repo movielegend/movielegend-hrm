@@ -49,10 +49,12 @@ export function DocumentListScreen() {
   const [selectedScope, setSelectedScope] = useState<'ALL' | 'COMPANY' | 'DEPARTMENT' | 'PERSONAL'>('ALL');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [selectedDeptId, setSelectedDeptId] = useState<string | null>(null);
+  const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
 
   // Modals state
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [showDeptModal, setShowDeptModal] = useState(false);
+  const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [selectedDocDetail, setSelectedDocDetail] = useState<DepartmentDocument | null>(null);
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
   const [pdfPreviewTitle, setPdfPreviewTitle] = useState<string>('Xem tài liệu');
@@ -157,38 +159,60 @@ export function DocumentListScreen() {
     }
   };
 
+  const categoryOptions: SelectOption[] = useMemo(
+    () =>
+      CATEGORIES.map((c) => ({
+        id: c.value,
+        value: c.value,
+        label: c.value === 'ALL' ? 'Tất cả tài liệu' : c.label,
+      })),
+    [],
+  );
+
+  const selectedCategoryLabel = useMemo(() => {
+    if (selectedCategory === 'ALL') return 'Tất cả tài liệu';
+    return CATEGORY_LABELS[selectedCategory] || selectedCategory;
+  }, [selectedCategory]);
+
   const displayDocuments = useMemo(() => {
     const rawItems = data?.items || [];
+    let result: DepartmentDocument[];
     if (selectedDeptId) {
-      return rawItems;
+      result = [...rawItems];
+    } else {
+      const groupedMap = new Map<
+        string,
+        DepartmentDocument & { relatedDocIds?: string[]; isRegionWide?: boolean; regionName?: string }
+      >();
+
+      rawItems.forEach((doc) => {
+        const groupKey = `${doc.fileUrl || doc.fileName}_${doc.title}_${doc.category}`;
+
+        if (!groupedMap.has(groupKey)) {
+          groupedMap.set(groupKey, {
+            ...doc,
+            relatedDocIds: [doc.id],
+          });
+        } else {
+          const existing = groupedMap.get(groupKey)!;
+          existing.relatedDocIds?.push(doc.id);
+          existing.isRegionWide = true;
+          if (!existing.regionName) {
+            existing.regionName =
+              doc.department?.branch?.region?.name || doc.department?.branch?.name;
+          }
+        }
+      });
+
+      result = Array.from(groupedMap.values());
     }
 
-    const groupedMap = new Map<
-      string,
-      DepartmentDocument & { relatedDocIds?: string[]; isRegionWide?: boolean; regionName?: string }
-    >();
-
-    rawItems.forEach((doc) => {
-      const groupKey = `${doc.fileUrl || doc.fileName}_${doc.title}_${doc.category}`;
-
-      if (!groupedMap.has(groupKey)) {
-        groupedMap.set(groupKey, {
-          ...doc,
-          relatedDocIds: [doc.id],
-        });
-      } else {
-        const existing = groupedMap.get(groupKey)!;
-        existing.relatedDocIds?.push(doc.id);
-        existing.isRegionWide = true;
-        if (!existing.regionName) {
-          existing.regionName =
-            doc.department?.branch?.region?.name || doc.department?.branch?.name;
-        }
-      }
+    return result.sort((a, b) => {
+      const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      return sortOrder === 'desc' ? tb - ta : ta - tb;
     });
-
-    return Array.from(groupedMap.values());
-  }, [data?.items, selectedDeptId]);
+  }, [data?.items, selectedDeptId, sortOrder]);
 
   const handleDelete = (doc: DepartmentDocument) => {
     const relatedIds = (doc as any).relatedDocIds as string[] | undefined;
@@ -258,9 +282,9 @@ export function DocumentListScreen() {
         <View style={styles.cardTopRow}>
           {/* File Badge Square */}
           <View style={[styles.fileBadgeSquare, { backgroundColor: badgeInfo.bgColor }]}>
-            <Text style={[styles.fileBadgeSquareText, { color: badgeInfo.textColor }]}>
-              {badgeInfo.label}
-            </Text>
+            <View style={[styles.fileBadgePill, { backgroundColor: badgeInfo.textColor }]}>
+              <Text style={styles.fileBadgeSquareText}>{badgeInfo.label}</Text>
+            </View>
           </View>
 
           {/* Details */}
@@ -274,12 +298,12 @@ export function DocumentListScreen() {
                 style={styles.moreOptionsBtn}
                 hitSlop={8}
               >
-                <Ionicons name="ellipsis-horizontal" size={18} color="#64748B" />
+                <Ionicons name="ellipsis-horizontal" size={18} color="#475569" />
               </Pressable>
             </View>
 
             {/* Category & Scope tags */}
-            <View style={[styles.categoryPillWrap, { flexDirection: 'row', flexWrap: 'wrap', gap: 6 }]}>
+            <View style={styles.categoryPillWrap}>
               <View style={styles.categoryPill}>
                 <Text style={styles.categoryPillText}>{catLabel}</Text>
               </View>
@@ -291,7 +315,7 @@ export function DocumentListScreen() {
                       ? '#F3E8FF'
                       : !item.department && !isRegionWide
                       ? '#E0F2FE'
-                      : '#F1F5F9',
+                      : '#EEF2FF',
                   },
                 ]}
               >
@@ -303,7 +327,7 @@ export function DocumentListScreen() {
                         ? '#7C3AED'
                         : !item.department && !isRegionWide
                         ? '#0284C7'
-                        : '#475569',
+                        : '#4338CA',
                     },
                   ]}
                 >
@@ -312,39 +336,48 @@ export function DocumentListScreen() {
               </View>
             </View>
 
-            {/* Department info */}
-            <View style={styles.metaRow}>
-              <MaterialCommunityIcons name="office-building" size={13} color="#94A3B8" />
-              <Text style={styles.metaText} numberOfLines={1}>
-                {deptMainText}
-              </Text>
+            {/* File info & Date in one compact row */}
+            <View style={styles.metaInlineRow}>
+              <View style={styles.metaInlineItem}>
+                <MaterialCommunityIcons name="file-document-outline" size={14} color="#64748B" />
+                <Text style={styles.metaText}>
+                  {badgeInfo.label} · {fileSizeText}
+                </Text>
+              </View>
+              <View style={styles.metaInlineDivider} />
+              <View style={styles.metaInlineItem}>
+                <Ionicons name="calendar-outline" size={14} color="#64748B" />
+                <Text style={styles.metaText}>{uploadDate}</Text>
+              </View>
             </View>
 
-            {/* File info */}
-            <View style={styles.metaRow}>
-              <MaterialCommunityIcons name="file-document-outline" size={13} color="#94A3B8" />
-              <Text style={styles.metaText}>
-                {badgeInfo.label} · {fileSizeText}
-              </Text>
-            </View>
-
-            {/* Date */}
-            <View style={styles.metaRow}>
-              <Ionicons name="calendar-outline" size={13} color="#94A3B8" />
-              <Text style={styles.metaText}>{uploadDate}</Text>
-            </View>
+            {/* Department / Recipient info (only for department or personal docs) */}
+            {(isPersonalDoc || Boolean(item.department) || isRegionWide) && (
+              <View style={styles.metaRow}>
+                <MaterialCommunityIcons
+                  name={isPersonalDoc ? 'account-multiple-outline' : 'office-building-outline'}
+                  size={14}
+                  color="#64748B"
+                />
+                <Text style={styles.metaText} numberOfLines={1}>
+                  {deptMainText}
+                </Text>
+              </View>
+            )}
           </View>
         </View>
 
         {/* Action Buttons Row */}
         <View style={styles.cardActionsRow}>
           <Pressable style={styles.detailActionBtn} onPress={() => setSelectedDocDetail(item)}>
-            <Ionicons name="information-circle-outline" size={16} color="#0F172A" />
+            <Ionicons name="information-circle-outline" size={17} color="#0F172A" />
             <Text style={styles.detailActionBtnText}>Chi tiết</Text>
           </Pressable>
 
+          <View style={styles.cardActionsDivider} />
+
           <Pressable style={styles.viewActionBtn} onPress={() => handleOpenDocument(item)}>
-            <Ionicons name="eye-outline" size={16} color="#FFFFFF" />
+            <Ionicons name="eye-outline" size={17} color="#FFFFFF" />
             <Text style={styles.viewActionBtnText}>Xem tệp</Text>
           </Pressable>
         </View>
@@ -357,7 +390,7 @@ export function DocumentListScreen() {
       <StatusBar barStyle="light-content" backgroundColor="#102739" translucent={false} />
 
       {/* ── Top Header (#102739) ── */}
-      <View style={[styles.headerWrap, { paddingTop: Math.max(insets.top, 16) + 4 }]}>
+      <View style={[styles.headerWrap, { paddingTop: Math.max(insets.top, 12) + 4 }]}>
         <View style={styles.headerMainRow}>
           <Pressable
             onPress={() => (router.canGoBack() ? router.back() : router.replace(`${roleBase(user)}/(tabs)` as any))}
@@ -371,104 +404,120 @@ export function DocumentListScreen() {
             <Text style={styles.headerTitle}>Tài liệu nội bộ</Text>
             <Text style={styles.headerSubtitle}>Quy chế, biểu mẫu, tài liệu ca làm</Text>
           </View>
+          <Pressable
+            onPress={() => {
+              if (canManageAll || isRegionAdmin) {
+                setShowDeptModal(true);
+              } else {
+                setShowCategoryModal(true);
+              }
+            }}
+            style={styles.headerActionBtn}
+            hitSlop={10}
+            accessibilityLabel="Bộ lọc"
+          >
+            <Ionicons name="settings-outline" size={22} color="#FFFFFF" />
+          </Pressable>
         </View>
       </View>
 
-      {/* ── Main Curved Sheet ── */}
+      {/* ── Main Content Sheet ── */}
       <View style={styles.curvedSheet}>
-        {/* Search Input */}
-        <View style={styles.searchBar}>
-          <Ionicons name="search-outline" size={18} color="#94A3B8" />
-          <TextInput
-            style={styles.searchInput}
-            value={search}
-            onChangeText={setSearch}
-            placeholder="Tìm tài liệu, biểu mẫu..."
-            placeholderTextColor="#94A3B8"
-          />
-          {search ? (
-            <Pressable onPress={() => setSearch('')} hitSlop={8}>
-              <Ionicons name="close-circle" size={18} color="#94A3B8" />
-            </Pressable>
-          ) : null}
-        </View>
+        {/* Search Row + Filter Button */}
+        <View style={styles.searchRow}>
+          <View style={styles.searchBar}>
+            <Ionicons name="search-outline" size={19} color="#64748B" />
+            <TextInput
+              style={styles.searchInput}
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Tìm tài liệu, biểu mẫu..."
+              placeholderTextColor="#94A3B8"
+            />
+            {search ? (
+              <Pressable onPress={() => setSearch('')} hitSlop={8}>
+                <Ionicons name="close-circle" size={18} color="#94A3B8" />
+              </Pressable>
+            ) : null}
+          </View>
 
-        {/* Scope Filter Pills (Tất cả / Toàn công ty / Phòng ban / Cá nhân) */}
-        <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-            {(
-              [
-                { key: 'ALL', label: 'Tất cả' },
-                { key: 'COMPANY', label: 'Toàn công ty' },
-                { key: 'DEPARTMENT', label: 'Phòng ban' },
-                { key: 'PERSONAL', label: 'Cá nhân' },
-              ] as const
-            ).map((s) => {
-              const active = selectedScope === s.key;
-              return (
-                <Pressable
-                  key={s.key}
-                  onPress={() => {
-                    setSelectedScope(s.key);
-                    if (s.key !== 'DEPARTMENT') setSelectedDeptId(null);
-                  }}
-                  style={{
-                    paddingHorizontal: 14,
-                    paddingVertical: 7,
-                    borderRadius: 999,
-                    backgroundColor: active ? '#102739' : '#F1F5F9',
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: '600',
-                      color: active ? '#FFFFFF' : '#475569',
-                    }}
-                  >
-                    {s.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-
-        {/* Categories Horizontal Pills Bar */}
-        <View style={styles.categoriesBar}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.categoriesScrollContent}
+          <Pressable
+            style={[styles.filterIconBtn, Boolean(selectedDeptId) && styles.filterIconBtnActive]}
+            onPress={() => {
+              if (canManageAll || isRegionAdmin) {
+                setShowDeptModal(true);
+              } else {
+                setShowCategoryModal(true);
+              }
+            }}
+            hitSlop={6}
           >
-            {CATEGORIES.map((c) => {
-              const isActive = selectedCategory === c.value;
-              return (
-                <Pressable
-                  key={c.value}
-                  style={[styles.categoryBtn, isActive && styles.categoryBtnActive]}
-                  onPress={() => setSelectedCategory(c.value)}
-                >
-                  <Text style={[styles.categoryBtnText, isActive && styles.categoryBtnTextActive]}>
-                    {c.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
+            <Ionicons
+              name="options-outline"
+              size={20}
+              color={selectedDeptId ? '#FFFFFF' : '#0F172A'}
+            />
+          </Pressable>
         </View>
 
-        {/* Department Filter Card */}
-        {(canManageAll || isRegionAdmin) && (
-          <View style={styles.deptFilterSection}>
-            <Pressable style={styles.deptFilterCard} onPress={() => setShowDeptModal(true)}>
-              <View style={styles.deptFilterLeft}>
-                <MaterialCommunityIcons name="filter-variant" size={18} color="#102739" />
-                <Text style={styles.deptFilterText} numberOfLines={1}>
-                  {selectedDeptLabel}
+        {/* Scope Filter Underline Tabs (Tất cả / Toàn công ty / Phòng ban / Cá nhân) */}
+        <View style={styles.scopeTabsBar}>
+          {(
+            [
+              { key: 'ALL', label: 'Tất cả' },
+              { key: 'COMPANY', label: 'Toàn công ty' },
+              { key: 'DEPARTMENT', label: 'Phòng ban' },
+              { key: 'PERSONAL', label: 'Cá nhân' },
+            ] as const
+          ).map((s) => {
+            const active = selectedScope === s.key;
+            return (
+              <Pressable
+                key={s.key}
+                onPress={() => {
+                  setSelectedScope(s.key);
+                  if (s.key !== 'DEPARTMENT') setSelectedDeptId(null);
+                }}
+                style={styles.scopeTabItem}
+              >
+                <Text style={[styles.scopeTabText, active && styles.scopeTabTextActive]}>
+                  {s.label}
                 </Text>
-              </View>
-              <Ionicons name="chevron-down" size={18} color="#64748B" />
+                {active && <View style={styles.scopeTabIndicator} />}
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {/* Category Dropdown Row (Loại tài liệu) */}
+        <View style={styles.categoryFilterRow}>
+          <View style={styles.categoryFilterLabelGroup}>
+            <Ionicons name="folder-outline" size={20} color="#0F172A" />
+            <Text style={styles.categoryFilterLabel}>Loại tài liệu</Text>
+          </View>
+          <Pressable
+            style={styles.categoryDropdownBtn}
+            onPress={() => setShowCategoryModal(true)}
+          >
+            <Text style={styles.categoryDropdownText} numberOfLines={1}>
+              {selectedCategoryLabel}
+            </Text>
+            <Ionicons name="chevron-down" size={18} color="#475569" />
+          </Pressable>
+        </View>
+
+        {/* Active Department Filter Chip (if Admin/HR filtered a specific dept) */}
+        {(canManageAll || isRegionAdmin) && selectedDeptId && (
+          <View style={styles.activeDeptChipRow}>
+            <Pressable
+              style={styles.activeDeptChip}
+              onPress={() => setSelectedDeptId(null)}
+            >
+              <MaterialCommunityIcons name="office-building-outline" size={14} color="#0369A1" />
+              <Text style={styles.activeDeptChipText} numberOfLines={1}>
+                {selectedDeptLabel}
+              </Text>
+              <Ionicons name="close-circle" size={15} color="#0284C7" />
             </Pressable>
           </View>
         )}
@@ -476,7 +525,18 @@ export function DocumentListScreen() {
         {/* Section Header */}
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>Danh sách tài liệu</Text>
-          <Text style={styles.sectionCountText}>{displayDocuments.length} tài liệu</Text>
+          <View style={styles.sectionRightGroup}>
+            <Text style={styles.sectionCountText}>{displayDocuments.length} tài liệu</Text>
+            <View style={styles.sectionRightDivider} />
+            <Pressable
+              onPress={() => setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
+              style={styles.sortBtn}
+              hitSlop={8}
+              accessibilityLabel="Sắp xếp theo ngày"
+            >
+              <Ionicons name="swap-vertical" size={18} color="#0F172A" />
+            </Pressable>
+          </View>
         </View>
 
         {/* Documents List */}
@@ -541,6 +601,20 @@ export function DocumentListScreen() {
         onClose={() => setShowDeptModal(false)}
       />
 
+      {/* Category Select Modal */}
+      <SelectModal
+        visible={showCategoryModal}
+        title="Chọn loại tài liệu"
+        options={categoryOptions}
+        selectedValue={selectedCategory}
+        onSelect={(opt: any) => {
+          const val = typeof opt === 'string' ? opt : (opt.value ?? opt.id);
+          setSelectedCategory(val || 'ALL');
+          setShowCategoryModal(false);
+        }}
+        onClose={() => setShowCategoryModal(false)}
+      />
+
       {/* PDF Viewer Preview Modal */}
       <PdfViewerModal
         visible={!!pdfPreviewUrl}
@@ -571,7 +645,7 @@ const styles = StyleSheet.create({
   /* ── Header Wrap (#102739) ── */
   headerWrap: {
     paddingHorizontal: 16,
-    paddingBottom: 16,
+    paddingBottom: 14,
     backgroundColor: '#102739',
   },
   headerMainRow: {
@@ -580,10 +654,14 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerActionBtn: {
+    width: 34,
+    height: 34,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -603,17 +681,24 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
 
-  /* ── Curved Sheet ── */
+  /* ── Main Content Sheet ── */
   curvedSheet: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+    backgroundColor: '#F4F7FA',
     overflow: 'hidden',
   },
 
-  /* ── Search Bar ── */
+  /* ── Search Row ── */
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: 16,
+    marginTop: 14,
+    marginBottom: 8,
+  },
   searchBar: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
@@ -623,52 +708,81 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     height: 44,
     gap: 8,
-    marginHorizontal: 16,
-    marginTop: 16,
-    marginBottom: 10,
   },
   searchInput: {
     flex: 1,
     fontSize: 14,
     color: '#0F172A',
   },
-
-  /* ── Category Pills Bar ── */
-  categoriesBar: {
-    marginBottom: 10,
-  },
-  categoriesScrollContent: {
-    paddingHorizontal: 16,
-    gap: 8,
-  },
-  categoryBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 100,
+  filterIconBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  categoryBtnActive: {
+  filterIconBtnActive: {
     backgroundColor: '#102739',
     borderColor: '#102739',
   },
-  categoryBtnText: {
-    fontSize: 13,
+
+  /* ── Scope Underline Tabs ── */
+  scopeTabsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  scopeTabItem: {
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+    position: 'relative',
+  },
+  scopeTabText: {
+    fontSize: 14,
     fontWeight: '500',
     color: '#64748B',
   },
-  categoryBtnTextActive: {
-    color: '#FFFFFF',
+  scopeTabTextActive: {
     fontWeight: '700',
+    color: '#0F172A',
+  },
+  scopeTabIndicator: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 2.5,
+    backgroundColor: '#102739',
+    borderRadius: 2,
   },
 
-  /* ── Dept Filter Section ── */
-  deptFilterSection: {
+  /* ── Category Dropdown Row ── */
+  categoryFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
     marginHorizontal: 16,
-    marginBottom: 12,
+    marginTop: 14,
+    marginBottom: 14,
   },
-  deptFilterCard: {
+  categoryFilterLabelGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  categoryFilterLabel: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: '#1E293B',
+  },
+  categoryDropdownBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -677,19 +791,34 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
     borderRadius: 12,
     paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  deptFilterLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    height: 42,
     gap: 8,
-    flex: 1,
   },
-  deptFilterText: {
-    fontSize: 13,
+  categoryDropdownText: {
+    flex: 1,
+    fontSize: 13.5,
     fontWeight: '600',
     color: '#0F172A',
-    flex: 1,
+  },
+  activeDeptChipRow: {
+    marginHorizontal: 16,
+    marginBottom: 10,
+    flexDirection: 'row',
+  },
+  activeDeptChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#E0F2FE',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  activeDeptChipText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#0369A1',
+    maxWidth: 240,
   },
 
   /* ── Section Header ── */
@@ -701,13 +830,27 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   sectionTitle: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '800',
     color: '#0F172A',
   },
+  sectionRightGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
   sectionCountText: {
-    fontSize: 12,
-    color: '#64748B',
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#475569',
+  },
+  sectionRightDivider: {
+    width: 1,
+    height: 14,
+    backgroundColor: '#CBD5E1',
+  },
+  sortBtn: {
+    padding: 2,
   },
 
   /* ── Loading ── */
@@ -740,15 +883,21 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   fileBadgeSquare: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 52,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  fileBadgePill: {
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 5,
+  },
   fileBadgeSquareText: {
-    fontSize: 13,
+    fontSize: 11,
     fontWeight: '800',
+    color: '#FFFFFF',
   },
   cardInfoCol: {
     flex: 1,
@@ -760,47 +909,65 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   docTitle: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '700',
     color: '#0F172A',
     flex: 1,
-    lineHeight: 18,
+    lineHeight: 20,
   },
   moreOptionsBtn: {
     padding: 2,
   },
   categoryPillWrap: {
-    marginTop: 4,
-    marginBottom: 4,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 6,
+    marginBottom: 6,
   },
   categoryPill: {
-    backgroundColor: '#E7F0F7',
+    backgroundColor: '#F1F5F9',
     paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingVertical: 3,
     borderRadius: 6,
     alignSelf: 'flex-start',
   },
   categoryPillText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '700',
-    color: '#102739',
+    color: '#1E293B',
+  },
+  metaInlineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 2,
+  },
+  metaInlineItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  metaInlineDivider: {
+    width: 1,
+    height: 12,
+    backgroundColor: '#CBD5E1',
   },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginTop: 2,
+    marginTop: 4,
   },
   metaText: {
-    fontSize: 12,
-    color: '#64748B',
-    flex: 1,
+    fontSize: 12.5,
+    color: '#475569',
   },
 
   /* Actions Row */
   cardActionsRow: {
     flexDirection: 'row',
-    gap: 10,
+    alignItems: 'center',
     marginTop: 12,
     paddingTop: 10,
     borderTopWidth: 1,
@@ -809,19 +976,21 @@ const styles = StyleSheet.create({
   detailActionBtn: {
     flex: 1,
     height: 38,
-    borderRadius: 10,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
   detailActionBtnText: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '700',
     color: '#0F172A',
+  },
+  cardActionsDivider: {
+    width: 1,
+    height: 20,
+    backgroundColor: '#E2E8F0',
+    marginHorizontal: 8,
   },
   viewActionBtn: {
     flex: 1,

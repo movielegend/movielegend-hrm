@@ -1,5 +1,6 @@
 import { ApprovalProgressLine } from './components/ApprovalProgressLine';
 import { WorkAdvanceForm01View } from './components/WorkAdvanceForm01View';
+import { computeOtDurationText } from './otDuration';
 import React, { useState, useCallback, useMemo } from 'react';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
@@ -852,15 +853,6 @@ export function EmployeeRequestDetailScreen() {
                   </View>
                 ) : null}
 
-                {meta.validOtMinutes ? (
-                  <View style={styles.metaRow}>
-                    <Text style={styles.metaLabel}>Thời gian hợp lệ:</Text>
-                    <Text style={[styles.metaValueBold, { color: '#059669' }]}>
-                      {Math.floor(meta.validOtMinutes / 60)}h {meta.validOtMinutes % 60}p
-                    </Text>
-                  </View>
-                ) : null}
-
                 {(meta.startTime || meta.endTime) ? (
                   <View style={styles.metaRow}>
                     <Text style={styles.metaLabel}>Khung giờ OT:</Text>
@@ -869,6 +861,23 @@ export function EmployeeRequestDetailScreen() {
                     </Text>
                   </View>
                 ) : null}
+
+                {(() => {
+                  const otDurationText = computeOtDurationText(
+                    meta.startTime,
+                    meta.endTime,
+                    meta.validOtMinutes,
+                  );
+                  if (!otDurationText) return null;
+                  return (
+                    <View style={styles.metaRow}>
+                      <Text style={styles.metaLabel}>Tổng thời gian OT:</Text>
+                      <Text style={[styles.metaValueBold, { color: '#059669' }]}>
+                        {otDurationText}
+                      </Text>
+                    </View>
+                  );
+                })()}
               </View>
             )}
 

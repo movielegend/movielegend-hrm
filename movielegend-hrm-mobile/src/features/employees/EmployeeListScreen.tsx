@@ -298,6 +298,7 @@ export function EmployeeListScreen({ scope }: { scope: 'admin' | 'leader' }) {
                 else if (roleCodes.includes('LEADER') || roleCodes.includes('DEPARTMENT_HEAD')) displayRole = isAccDept ? 'Kế toán trưởng' : 'Trưởng phòng (Leader)';
                 else if (roleCodes.includes('ACCOUNTANT_PAYROLL')) displayRole = 'Kế toán lương';
                 else if (roleCodes.includes('ACCOUNTANT_TAX')) displayRole = 'Kế toán thuế';
+                else if (roleCodes.includes('ACCOUNTANT_WAREHOUSE')) displayRole = 'Kế toán kho';
                 else if (roleCodes.includes('ACCOUNTANT_GENERAL')) displayRole = 'Kế toán viên';
                 else if (isAccDept) displayRole = 'Kế toán viên';
                 else if (roleCodes.includes('HR') || roleCodes.includes('HUMAN_RESOURCE')) displayRole = 'Nhân sự HR';
@@ -510,7 +511,7 @@ export function EmployeeListScreen({ scope }: { scope: 'admin' | 'leader' }) {
               const rawRoles = selectedEmployeeMenu.roles || [];
               const roleList = Array.isArray(rawRoles) ? rawRoles : [rawRoles];
               const roleCodes = roleList.map((r: any) => (typeof r === 'string' ? r : r?.code || r?.name || r?.role?.code || '').toUpperCase());
-              const hasAccRole = roleCodes.includes('ACCOUNTANT_LEAD') || roleCodes.includes('ACCOUNTANT_PAYROLL') || roleCodes.includes('ACCOUNTANT_TAX') || roleCodes.includes('ACCOUNTANT_GENERAL') || roleCodes.includes('ACCOUNTANT');
+              const hasAccRole = roleCodes.includes('ACCOUNTANT_LEAD') || roleCodes.includes('ACCOUNTANT_PAYROLL') || roleCodes.includes('ACCOUNTANT_TAX') || roleCodes.includes('ACCOUNTANT_GENERAL') || roleCodes.includes('ACCOUNTANT_WAREHOUSE') || roleCodes.includes('ACCOUNTANT');
               const isAccLead = roleCodes.includes('ACCOUNTANT_LEAD');
 
               const empDept = selectedEmployeeMenu.departmentLinks?.find((l: any) => l.isPrimary)?.department ||
@@ -545,6 +546,7 @@ export function EmployeeListScreen({ scope }: { scope: 'admin' | 'leader' }) {
                       if (roleCodes.includes('ACCOUNTANT_LEAD') && isCurrentUserAdmin) initialRole = 'ACCOUNTANT_LEAD';
                       else if (roleCodes.includes('ACCOUNTANT_PAYROLL')) initialRole = 'ACCOUNTANT_PAYROLL';
                       else if (roleCodes.includes('ACCOUNTANT_TAX')) initialRole = 'ACCOUNTANT_TAX';
+                      else if (roleCodes.includes('ACCOUNTANT_WAREHOUSE')) initialRole = 'ACCOUNTANT_WAREHOUSE';
                       else initialRole = 'ACCOUNTANT_GENERAL';
 
                       setSelectedAccountantRole(initialRole);
@@ -701,6 +703,16 @@ export function EmployeeListScreen({ scope }: { scope: 'admin' | 'leader' }) {
                   icon: 'calculator',
                   color: '#0D9488',
                   bgColor: '#F0FDFA',
+                },
+                {
+                  role: 'ACCOUNTANT_WAREHOUSE' as AccountantRoleType,
+                  title: 'Kế toán kho (Warehouse Accountant)',
+                  badge: 'Kế toán kho',
+                  desc: 'Kiểm kê, đối soát nhập xuất tồn kho và quản lý tài sản.',
+                  isAdminOnly: false,
+                  icon: 'cube',
+                  color: '#7C3AED',
+                  bgColor: '#F5F3FF',
                 },
               ].map((item) => {
                 const isDisabled = item.isAdminOnly && !isCurrentUserAdmin;
