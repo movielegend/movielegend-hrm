@@ -52,6 +52,9 @@ export function UploadDocumentModal({ visible, onClose, onSuccess, currentDepart
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('QUY_DINH');
   const [selectedDeptId, setSelectedDeptId] = useState<string | null>(currentDepartmentId || null);
+  const [selectedDeptIds, setSelectedDeptIds] = useState<string[]>([]);
+  const [deptSearchQuery, setDeptSearchQuery] = useState('');
+  const [showMultiDeptPicker, setShowMultiDeptPicker] = useState(false);
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [showRecipientPicker, setShowRecipientPicker] = useState(false);
@@ -82,6 +85,38 @@ export function UploadDocumentModal({ visible, onClose, onSuccess, currentDepart
 
   const canPostCompanyWide = isGlobalAdmin || isHR;
 
+  const allowedDepartments = useMemo(() => {
+    let items = deptData?.items || [];
+    if (canPostCompanyWide) {
+      return items;
+    }
+    if (isRegionAdmin) {
+      const regionIds =
+        user?.scopes
+          ?.filter((s: any) => s.role === 'ADMIN' && s.scopeType === 'REGION' && s.scopeId)
+          .map((s: any) => s.scopeId) || [];
+      return items.filter((d) => d.branch?.region?.id && regionIds.includes(d.branch.region.id));
+    }
+    if (isLeader) {
+      const leaderDeptIds =
+        user?.scopes
+          ?.filter((s: any) => s.role === 'LEADER' && s.scopeType === 'DEPARTMENT' && s.scopeId)
+          .map((s: any) => s.scopeId) || [];
+      return items.filter((d) => leaderDeptIds.includes(d.id) || d.leaderUserId === user?.id);
+    }
+    return items;
+  }, [deptData, canPostCompanyWide, isRegionAdmin, isLeader, user]);
+
+  const filteredAllowedDepartments = useMemo(() => {
+    const q = deptSearchQuery.trim().toLowerCase();
+    if (!q) return allowedDepartments;
+    return allowedDepartments.filter((d) => {
+      const name = (d.name || '').toLowerCase();
+      const branch = (d.branch?.name || '').toLowerCase();
+      return name.includes(q) || branch.includes(q);
+    });
+  }, [allowedDepartments, deptSearchQuery]);
+
   const departmentOptions: SelectOption[] = useMemo(() => {
     const opts: SelectOption[] = [];
     if (canPostCompanyWide) {
@@ -93,35 +128,25 @@ export function UploadDocumentModal({ visible, onClose, onSuccess, currentDepart
         label: 'Toàn miền (Tất cả phòng ban trong miền)',
       });
     }
+    if (allowedDepartments.length >= 2) {
+      opts.push({
+        id: '__MULTI_DEPTS__',
+        value: '__MULTI_DEPTS__',
+        label: 'Chọn nhiều phòng ban',
+      });
+    }
     opts.push({
       id: '__USERS__',
       value: '__USERS__',
       label: 'Cá nhân / Nhóm người cụ thể',
     });
 
-    let items = deptData?.items || [];
-    if (canPostCompanyWide) {
-      // Super Admin & HR: xem và đăng cho toàn bộ các phòng ban
-    } else if (isRegionAdmin) {
-      const regionIds =
-        user?.scopes
-          ?.filter((s: any) => s.role === 'ADMIN' && s.scopeType === 'REGION' && s.scopeId)
-          .map((s: any) => s.scopeId) || [];
-      items = items.filter((d) => d.branch?.region?.id && regionIds.includes(d.branch.region.id));
-    } else if (isLeader) {
-      const leaderDeptIds =
-        user?.scopes
-          ?.filter((s: any) => s.role === 'LEADER' && s.scopeType === 'DEPARTMENT' && s.scopeId)
-          .map((s: any) => s.scopeId) || [];
-      items = items.filter((d) => leaderDeptIds.includes(d.id) || d.leaderUserId === user?.id);
-    }
-
-    items.forEach((d) => {
+    allowedDepartments.forEach((d) => {
       const branchName = d.branch?.name ? ` (${d.branch.name})` : '';
       opts.push({ id: d.id, value: d.id, label: `${d.name}${branchName}` });
     });
     return opts;
-  }, [deptData, canPostCompanyWide, isRegionAdmin, isLeader, user]);
+  }, [allowedDepartments, canPostCompanyWide, isRegionAdmin]);
 
   React.useEffect(() => {
     if (!selectedDeptId) {
@@ -169,6 +194,9 @@ export function UploadDocumentModal({ visible, onClose, onSuccess, currentDepart
     setDescription('');
     setCategory('QUY_DINH');
     setSelectedDeptId(currentDepartmentId || null);
+    setSelectedDeptIds([]);
+    setDeptSearchQuery('');
+    setShowMultiDeptPicker(false);
     setSelectedUserIds([]);
     setUserSearchQuery('');
     setExpandedDeptIds([]);
@@ -278,9 +306,28 @@ export function UploadDocumentModal({ visible, onClose, onSuccess, currentDepart
       // 2. Tạo bản ghi tài liệu
       const isPostCompanyWide = selectedDeptId === '__ALL__';
       const isPostRegionWide = selectedDeptId === '__REGION_ALL__';
+      const isPostMultiDepts = selectedDeptId === '__MULTI_DEPTS__';
       const isPostPersonalUsers = selectedDeptId === '__USERS__';
 
-      if (isPostPersonalUsers) {
+      if (isPostMultiDepts) {
+        if (selectedDeptIds.length === 0) {
+          throw new Error('Vui lòng chọn ít nhất 1 phòng ban áp dụng.');
+        }
+        await Promise.all(
+          selectedDeptIds.map((deptId) =>
+            createMutation.mutateAsync({
+              title: title.trim(),
+              description: description.trim() || undefined,
+              fileUrl,
+              fileName: selectedFile.name,
+              fileSize: selectedFile.size || 0,
+              mimeType: selectedFile.mimeType || 'application/octet-stream',
+              category,
+              departmentId: deptId,
+            })
+          )
+        );
+      } else if (isPostPersonalUsers) {
         if (selectedUserIds.length === 0) {
           throw new Error('Vui lòng chọn ít nhất 1 nhân viên nhận tài liệu.');
         }
@@ -374,11 +421,155 @@ export function UploadDocumentModal({ visible, onClose, onSuccess, currentDepart
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
-        <View style={[styles.container, showRecipientPicker && { height: '88%' }]}>
+        <View style={[styles.container, (showRecipientPicker || showMultiDeptPicker) && { height: '88%' }]}>
           {/* Drag handle */}
           <View style={styles.dragHandle} />
 
-          {showRecipientPicker ? (
+          {showMultiDeptPicker ? (
+            <View style={{ flex: 1 }}>
+              {/* 3-Column Picker Header */}
+              <View style={styles.pickerHeaderRow}>
+                <Pressable
+                  onPress={() => setShowMultiDeptPicker(false)}
+                  style={styles.pickerHeaderSideBtn}
+                  hitSlop={8}
+                >
+                  <Ionicons name="chevron-back" size={18} color="#475569" />
+                  <Text style={styles.pickerBackText}>Quay lại</Text>
+                </Pressable>
+                <Text style={styles.pickerHeaderTitle}>Chọn phòng ban</Text>
+                <Pressable
+                  onPress={() => setShowMultiDeptPicker(false)}
+                  style={[styles.pickerHeaderSideBtn, { justifyContent: 'flex-end' }]}
+                  hitSlop={8}
+                >
+                  <Text style={styles.pickerDoneText}>Xong ({selectedDeptIds.length})</Text>
+                </Pressable>
+              </View>
+
+              {/* Rounded Search Pill */}
+              <View style={styles.pickerSearchWrap}>
+                <Ionicons name="search" size={18} color="#94A3B8" />
+                <TextInput
+                  style={styles.pickerSearchInput}
+                  value={deptSearchQuery}
+                  onChangeText={setDeptSearchQuery}
+                  placeholder="Tìm tên phòng ban hoặc chi nhánh..."
+                  placeholderTextColor="#94A3B8"
+                />
+                {deptSearchQuery.length > 0 && (
+                  <Pressable onPress={() => setDeptSearchQuery('')} hitSlop={8}>
+                    <Ionicons name="close-circle" size={18} color="#94A3B8" />
+                  </Pressable>
+                )}
+              </View>
+
+              {/* Selected Dept Chips Strip */}
+              {selectedDeptIds.length > 0 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={{ flexGrow: 0, marginBottom: 10 }}
+                  contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+                >
+                  <Pressable
+                    onPress={() => setSelectedDeptIds([])}
+                    style={styles.clearAllChip}
+                  >
+                    <Ionicons name="trash-outline" size={13} color="#DC2626" />
+                    <Text style={styles.clearAllChipText}>Xóa hết</Text>
+                  </Pressable>
+                  {selectedDeptIds.map((did) => {
+                    const dept = allowedDepartments.find((d) => d.id === did);
+                    const label = dept ? dept.name : 'Phòng ban';
+                    return (
+                      <Pressable
+                        key={did}
+                        onPress={() =>
+                          setSelectedDeptIds((prev) => prev.filter((id) => id !== did))
+                        }
+                        style={styles.selectedChip}
+                      >
+                        <Text style={styles.selectedChipText}>{label}</Text>
+                        <Ionicons name="close-circle" size={15} color="#0284C7" />
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              )}
+
+              {/* Department List */}
+              <ScrollView
+                style={{ flex: 1 }}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                {filteredAllowedDepartments.map((dept) => {
+                  const isSelected = selectedDeptIds.includes(dept.id);
+                  return (
+                    <Pressable
+                      key={dept.id}
+                      style={[
+                        styles.memberPickerRow,
+                        { borderRadius: 12, marginBottom: 8, borderWidth: 1, borderColor: isSelected ? '#93C5FD' : '#E2E8F0' },
+                        isSelected && styles.memberPickerRowSelected,
+                      ]}
+                      onPress={() =>
+                        setSelectedDeptIds((prev) =>
+                          isSelected ? prev.filter((id) => id !== dept.id) : [...prev, dept.id],
+                        )
+                      }
+                    >
+                      <View
+                        style={[
+                          styles.memberInitialsCircle,
+                          isSelected && styles.memberInitialsCircleSelected,
+                        ]}
+                      >
+                        <Ionicons
+                          name="business-outline"
+                          size={16}
+                          color={isSelected ? '#1D4ED8' : '#475569'}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={[
+                            styles.memberPickerName,
+                            isSelected && { fontWeight: '700', color: '#0F172A' },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {dept.name}
+                        </Text>
+                        {dept.branch?.name ? (
+                          <Text style={{ fontSize: 12, color: '#64748B', marginTop: 1 }}>
+                            {dept.branch.name}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <View
+                        style={[
+                          styles.memberRadioCircle,
+                          isSelected && styles.memberRadioCircleSelected,
+                        ]}
+                      >
+                        {isSelected && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
+                      </View>
+                    </Pressable>
+                  );
+                })}
+                {filteredAllowedDepartments.length === 0 && (
+                  <View style={{ paddingVertical: 36, alignItems: 'center' }}>
+                    <Ionicons name="business-outline" size={34} color="#CBD5E1" />
+                    <Text style={{ marginTop: 8, fontSize: 13.5, color: '#64748B' }}>
+                      Không tìm thấy phòng ban phù hợp.
+                    </Text>
+                  </View>
+                )}
+              </ScrollView>
+            </View>
+          ) : showRecipientPicker ? (
             <View style={{ flex: 1 }}>
               {/* 3-Column Picker Header */}
               <View style={styles.pickerHeaderRow}>
@@ -697,6 +888,63 @@ export function UploadDocumentModal({ visible, onClose, onSuccess, currentDepart
                 <Ionicons name="chevron-down" size={18} color="#64748B" />
               </Pressable>
             </View>
+
+            {/* Field: Chọn nhiều phòng ban */}
+            {selectedDeptId === '__MULTI_DEPTS__' && (
+              <View style={styles.formField}>
+                <Text style={styles.fieldLabel}>
+                  Phòng ban nhận tài liệu <Text style={styles.requiredAsterisk}>*</Text>
+                </Text>
+                <Pressable
+                  style={styles.recipientTriggerCard}
+                  onPress={() => setShowMultiDeptPicker(true)}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                    <View style={styles.recipientTriggerIcon}>
+                      <Ionicons name="business-outline" size={18} color="#0084FF" />
+                    </View>
+                    <Text
+                      style={
+                        selectedDeptIds.length > 0
+                          ? styles.recipientTriggerText
+                          : styles.recipientTriggerPlaceholder
+                      }
+                      numberOfLines={1}
+                    >
+                      {selectedDeptIds.length > 0
+                        ? `Đã chọn ${selectedDeptIds.length} phòng ban`
+                        : 'Chọn các phòng ban áp dụng...'}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+                </Pressable>
+
+                {selectedDeptIds.length > 0 && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 6, paddingTop: 8 }}
+                  >
+                    {selectedDeptIds.map((did) => {
+                      const dept = allowedDepartments.find((d) => d.id === did);
+                      const label = dept ? dept.name : 'Phòng ban';
+                      return (
+                        <Pressable
+                          key={did}
+                          onPress={() =>
+                            setSelectedDeptIds((prev) => prev.filter((id) => id !== did))
+                          }
+                          style={styles.selectedChip}
+                        >
+                          <Text style={styles.selectedChipText}>{label}</Text>
+                          <Ionicons name="close-circle" size={14} color="#0284C7" />
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                )}
+              </View>
+            )}
 
             {/* Field: Chọn cá nhân / nhóm người nhận */}
             {selectedDeptId === '__USERS__' && (
