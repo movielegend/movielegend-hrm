@@ -59,6 +59,8 @@ const getInitials = (name?: string) => {
 
 export function OtReportHomeScreen() {
   const router = useRouter();
+  const { user } = useAuth();
+  const otBasePath = user?.roles?.includes('LEADER') ? '/leader/ot-report' : '/employee/ot-report';
   const [selectedStatus, setSelectedStatus] = useState<OtReportStatus | 'ALL'>('ALL');
   const reports = useMyOtReports({ status: selectedStatus, page: 1, limit: 50 });
   const queryClient = useQueryClient();
@@ -164,7 +166,7 @@ export function OtReportHomeScreen() {
           {/* Action Button: Tạo báo cáo OT mới */}
           <TouchableOpacity
             style={otReviewStyles.createReportBtn}
-            onPress={() => router.push('/employee/ot-report/create' as any)}
+            onPress={() => router.push(`${otBasePath}/create` as any)}
             activeOpacity={0.85}
           >
             <MaterialCommunityIcons name="plus-circle" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
@@ -247,6 +249,8 @@ function formatWorkDateLabel(dateStr: string): string {
 }
 
 export function CreateOtReportScreen() {
+  const { user } = useAuth();
+  const otBasePath = user?.roles?.includes('LEADER') ? '/leader/ot-report' : '/employee/ot-report';
   const mutation = useCreateOtReport();
   const eligibleQuery = useEligibleOtCheckins();
   const eligibleDays = eligibleQuery.data ?? [];
@@ -478,7 +482,7 @@ export function CreateOtReportScreen() {
       <View style={otReviewStyles.header}>
         <View style={otReviewStyles.headerTop}>
           <TouchableOpacity
-            onPress={() => (router.canGoBack() ? router.back() : router.replace('/employee/ot-report' as any))}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace(otBasePath as any))}
             style={otReviewStyles.backBtn}
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
           >
@@ -1207,8 +1211,8 @@ export function LeaderOtReviewScreen() {
         <OtReportDetailModal
           report={detailReport}
           onClose={() => setDetailReport(null)}
-          onApprove={() => handleOpenApprove(detailReport)}
-          onReject={() => handleOpenReject(detailReport)}
+          onApprove={detailReport && (detailReport.userId !== user?.id || isAdmin) ? () => handleOpenApprove(detailReport) : undefined}
+          onReject={detailReport && (detailReport.userId !== user?.id || isAdmin) ? () => handleOpenReject(detailReport) : undefined}
           onOpenPhoto={(photos, idx) => handleOpenImageViewer(photos, idx)}
         />
       ) : null}
@@ -1305,8 +1309,16 @@ function OtReportDetailModal({
   onOpenPhoto: (photos: any[], idx: number) => void;
 }) {
   const router = useRouter();
+  const { user } = useAuth();
   const otHours = Math.floor(report.validOtMinutes / 60);
   const otMinutes = report.validOtMinutes % 60;
+  const displayUserName =
+    report.user?.profile?.fullName ||
+    report.user?.userCode ||
+    user?.fullName ||
+    (user as any)?.profile?.fullName ||
+    user?.userCode ||
+    'Nhân viên';
 
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
@@ -1315,7 +1327,7 @@ function OtReportDetailModal({
           <View style={styles.detailModalHeader}>
             <View>
               <Text style={styles.detailModalTitle}>Chi tiết báo cáo OT</Text>
-              <Text style={styles.detailModalSub}>{report.user?.profile?.fullName || report.user?.userCode} - {report.department?.name || 'Phòng Live'}</Text>
+              <Text style={styles.detailModalSub}>{displayUserName} - {report.department?.name || 'Phòng Live'}</Text>
             </View>
             <TouchableOpacity style={styles.closeIconBtn} onPress={onClose}>
               <MaterialCommunityIcons name="close" size={22} color="#4B5563" />
@@ -1476,7 +1488,14 @@ function OtReportCard({
   onOpenImageViewer: (photos: any[], idx: number) => void;
 }) {
   const router = useRouter();
-  const userName = report.user?.profile?.fullName || report.user?.userCode || 'Nhân viên';
+  const { user } = useAuth();
+  const userName =
+    report.user?.profile?.fullName ||
+    report.user?.userCode ||
+    user?.fullName ||
+    (user as any)?.profile?.fullName ||
+    user?.userCode ||
+    'Nhân viên';
   const initials = getInitials(userName);
   const deptName = (report.department?.name || 'LIVESTREAM (MOVIELEGEND-HÀ NỘI)').toUpperCase();
   const otDateStr = formatDate(report.otDate);

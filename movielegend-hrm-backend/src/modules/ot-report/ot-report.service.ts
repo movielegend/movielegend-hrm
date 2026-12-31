@@ -87,6 +87,53 @@ export class OtReportService {
   }
 
   /**
+   * Xác định danh sách người nhận thông báo duyệt báo cáo OT Live:
+   * - Nhân viên thường: gửi Leader phòng Live (trừ người nộp).
+   * - Nếu người nộp là Leader phòng Live hoặc không có Leader khác: gửi thêm HR + Admin Miền/Global Admin.
+   */
+  private async resolveOtReportApprovers(
+    departmentId: string,
+    submitterUserId: string,
+  ): Promise<{ userIds: string[]; isLeaderSubmission: boolean }> {
+    const allDeptLeaders = await this.getDepartmentLeaderUserIds(departmentId);
+    const isLeaderSubmission = allDeptLeaders.includes(submitterUserId);
+    const otherLeaders = allDeptLeaders.filter((id) => id !== submitterUserId);
+
+    if (!isLeaderSubmission && otherLeaders.length > 0) {
+      return { userIds: otherLeaders, isLeaderSubmission: false };
+    }
+
+    const approvers = new Set<string>(otherLeaders);
+
+    const dept = await this.prisma.department.findUnique({
+      where: { id: departmentId },
+      select: { branch: { select: { regionId: true } } },
+    });
+    const regionId = dept?.branch?.regionId || null;
+
+    const hrAndAdmins = await this.prisma.userRole.findMany({
+      where: {
+        user: { accountStatus: 'ACTIVE', deletedAt: null },
+        OR: [
+          { role: { code: 'HR' } },
+          { role: { code: 'SUPER_ADMIN' } },
+          { role: { code: 'ADMIN' }, scopeType: RoleScopeType.GLOBAL },
+          ...(regionId
+            ? [{ role: { code: 'ADMIN' }, scopeType: RoleScopeType.REGION, scopeId: regionId }]
+            : []),
+        ],
+      },
+      select: { userId: true },
+    });
+    for (const r of hrAndAdmins) {
+      approvers.add(r.userId);
+    }
+
+    approvers.delete(submitterUserId);
+    return { userIds: Array.from(approvers), isLeaderSubmission };
+  }
+
+  /**
    * Tính số phút OT hợp lệ dựa trên các lượt làm việc thực tế kết hợp khoảng thời gian báo cáo và mốc tích lũy 5 giờ (300 phút)
    */
   async calculateValidOtMinutes(
@@ -479,17 +526,20 @@ export class OtReportService {
         },
       });
 
-      // Gửi thông báo cho Leader của phòng ban
-      const leaderUserIds = await this.getDepartmentLeaderUserIds(department.id, actor.userId);
+      // Gửi thông báo cho người duyệt (Leader phòng ban, hoặc HR/Admin nếu người nộp là Leader)
+      const { userIds: approverIds, isLeaderSubmission } = await this.resolveOtReportApprovers(
+        department.id,
+        actor.userId,
+      );
       let notif;
-      if (leaderUserIds.length > 0) {
+      if (approverIds.length > 0) {
         const submitterName = report.user?.profile?.fullName || report.user?.userCode || 'Nhân viên';
         const otDateFormatted = this.businessTime.businessDateString(report.otDate);
-        notif = await this.notifications.createForUsers(tx, leaderUserIds, {
+        notif = await this.notifications.createForUsers(tx, approverIds, {
           type: NotificationType.SYSTEM,
           title: 'Báo cáo OT Live mới chờ duyệt',
-          body: `${submitterName} đã gửi báo cáo OT Live ngày ${otDateFormatted} (${report.proposedPercent}%) chờ bạn phê duyệt.`,
-          metadata: { otReportId: report.id, route: '/leader/ot-report' },
+          body: `${isLeaderSubmission ? '[Leader] ' : ''}${submitterName} đã gửi báo cáo OT Live ngày ${otDateFormatted} (${report.proposedPercent}%) chờ bạn phê duyệt.`,
+          metadata: { otReportId: report.id, route: '/leader/ot-report-approvals' },
         });
       }
 
@@ -578,17 +628,20 @@ export class OtReportService {
         },
       });
 
-      // Gửi thông báo cho Leader phòng ban khi cập nhật báo cáo OT
-      const leaderUserIds = await this.getDepartmentLeaderUserIds(updated.departmentId, actor.userId);
+      // Gửi thông báo cho người duyệt khi cập nhật báo cáo OT
+      const { userIds: approverIds, isLeaderSubmission } = await this.resolveOtReportApprovers(
+        updated.departmentId,
+        actor.userId,
+      );
       let notif;
-      if (leaderUserIds.length > 0) {
+      if (approverIds.length > 0) {
         const submitterName = updated.user?.profile?.fullName || updated.user?.userCode || 'Nhân viên';
         const otDateFormatted = this.businessTime.businessDateString(updated.otDate);
-        notif = await this.notifications.createForUsers(tx, leaderUserIds, {
+        notif = await this.notifications.createForUsers(tx, approverIds, {
           type: NotificationType.SYSTEM,
           title: 'Báo cáo OT Live được cập nhật',
-          body: `${submitterName} đã cập nhật lại báo cáo OT Live ngày ${otDateFormatted} (${updated.proposedPercent}%) chờ bạn phê duyệt.`,
-          metadata: { otReportId: updated.id, route: '/leader/ot-report' },
+          body: `${isLeaderSubmission ? '[Leader] ' : ''}${submitterName} đã cập nhật lại báo cáo OT Live ngày ${otDateFormatted} (${updated.proposedPercent}%) chờ bạn phê duyệt.`,
+          metadata: { otReportId: updated.id, route: '/leader/ot-report-approvals' },
         });
       }
 
@@ -613,6 +666,11 @@ export class OtReportService {
     if (!report) throw notFound('OT_REPORT_NOT_FOUND', 'Không tìm thấy báo cáo OT');
 
     await this.scope.assertDepartmentAccessAsync(actor, report.departmentId);
+
+    const isAdminActor = actor.roles?.some((r) => r === 'ADMIN' || r === 'SUPER_ADMIN');
+    if (report.userId === actor.userId && !isAdminActor) {
+      throw forbidden('CANNOT_SELF_APPROVE_OT_REPORT', 'Bạn không thể tự phê duyệt báo cáo OT của chính mình');
+    }
 
     if (report.status !== OtReportStatus.PENDING) {
       throw badRequest('OT_REPORT_INVALID_STATE', 'Báo cáo OT không còn ở trạng thái chờ duyệt');
@@ -676,6 +734,11 @@ export class OtReportService {
     if (!report) throw notFound('OT_REPORT_NOT_FOUND', 'Không tìm thấy báo cáo OT');
 
     await this.scope.assertDepartmentAccessAsync(actor, report.departmentId);
+
+    const isAdminActor = actor.roles?.some((r) => r === 'ADMIN' || r === 'SUPER_ADMIN');
+    if (report.userId === actor.userId && !isAdminActor) {
+      throw forbidden('CANNOT_SELF_REJECT_OT_REPORT', 'Bạn không thể tự từ chối báo cáo OT của chính mình');
+    }
 
     if (report.status !== OtReportStatus.PENDING) {
       throw badRequest('OT_REPORT_INVALID_STATE', 'Báo cáo OT không còn ở trạng thái chờ duyệt');
@@ -743,6 +806,9 @@ export class OtReportService {
         where,
         include: {
           photos: { include: { file: true } },
+          user: {
+            select: { id: true, userCode: true, profile: { select: { fullName: true, avatarUrl: true } } },
+          },
           department: { select: { id: true, name: true, code: true } },
         },
         orderBy: { otDate: 'desc' },
@@ -809,9 +875,14 @@ export class OtReportService {
     // Xử lý status: nếu truyền 'ALL' thì không lọc status; nếu truyền 'APPROVED' / 'REJECTED' / 'PENDING' thì lọc đúng status đó; nếu không truyền thì mặc định là PENDING
     const targetStatus = query.status === 'ALL' ? undefined : (query.status || OtReportStatus.PENDING);
 
+    const isAdminOrHr = actor.roles?.some(
+      (r) => r === 'ADMIN' || r === 'SUPER_ADMIN' || r === 'HR',
+    );
+
     const where: Prisma.OtReportWhereInput = {
       ...(targetStatus ? { status: targetStatus as OtReportStatus } : {}),
       ...(visibleDepartmentIds ? { departmentId: { in: visibleDepartmentIds } } : {}),
+      ...(!isAdminOrHr ? { userId: { not: actor.userId } } : {}),
       ...(this.businessTime.inclusiveDateRange(query.fromDate, query.toDate)
         ? { otDate: this.businessTime.inclusiveDateRange(query.fromDate, query.toDate) }
         : {}),

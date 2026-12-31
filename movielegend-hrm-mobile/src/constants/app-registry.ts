@@ -246,6 +246,16 @@ export const APP_REGISTRY: Record<string, AppRegistryItem> = {
     employeeRoute: '/employee/ot-report',
     hrRoute: '/leader/ot-report-approvals',
   },
+  ot_live_report: {
+    key: 'ot_live_report',
+    title: 'Báo cáo OT Live',
+    leaderTitle: 'Báo cáo OT Live',
+    category: 'operations',
+    icon: 'Tv',
+    color: '#E11D48',
+    bgColor: '#FFE4E6',
+    leaderRoute: '/leader/ot-report',
+  },
 
   // Hành chính & Tài liệu
   cross_department: {
@@ -570,7 +580,7 @@ export function isAppAllowedForRole(
   if (role === 'ADMIN') return true;
 
   // Duyệt OT Live / Báo cáo OT Live: chỉ dành cho nhân sự thuộc phòng LIVE (hoặc ADMIN)
-  if (item.key === 'ot_live') {
+  if (item.key === 'ot_live' || item.key === 'ot_live_report') {
     if (!isUserInLiveDepartment(user)) {
       return false;
     }

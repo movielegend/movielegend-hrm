@@ -270,12 +270,20 @@ export function LeaderProfileScreen() {
                         onPress={() => showAlert('Thông báo', 'Chức năng đang được hoàn thiện.')}
                       />
                       {isLiveDepartment && (
-                        <FeatureItem
-                          icon="television-play"
-                          iconType="mci"
-                          title="Duyệt OT Live"
-                          onPress={() => router.push('/leader/ot-report-approvals' as any)}
-                        />
+                        <>
+                          <FeatureItem
+                            icon="television-play"
+                            iconType="mci"
+                            title="Duyệt OT Live"
+                            onPress={() => router.push('/leader/ot-report-approvals' as any)}
+                          />
+                          <FeatureItem
+                            icon="video-plus-outline"
+                            iconType="mci"
+                            title="Báo cáo OT Live"
+                            onPress={() => router.push('/leader/ot-report' as any)}
+                          />
+                        </>
                       )}
                     </View>
                   </View>

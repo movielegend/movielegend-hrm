@@ -69,6 +69,9 @@ export function usePinnedApps(roleOverride?: 'ADMIN' | 'LEADER' | 'EMPLOYEE' | '
       if (!rawKeys.includes('shift_swaps')) {
         rawKeys = [...rawKeys, 'shift_swaps'];
       }
+      if (role === 'LEADER' && isUserInLiveDepartment(user) && !rawKeys.includes('ot_live_report')) {
+        rawKeys = [...rawKeys, 'ot_live_report'];
+      }
     }
 
     const valid = rawKeys.filter(k => {
