@@ -265,8 +265,14 @@ export function notificationRoute(target: NotificationTargetDto, user: AuthUser 
   if (notification.type === 'SYSTEM' && (t.includes('công việc') || t.includes('nhiệm vụ') || t.includes('task')) && taskId) {
     return `${base}/tasks/${taskId}`;
   }
-  if (notification.type === 'SYSTEM' && contractId) {
-    return `${base}/contracts/${contractId}`;
+  if (
+    contractId ||
+    notification.type.startsWith('CONTRACT_') ||
+    t.includes('ký hợp đồng') ||
+    t.includes('hợp đồng mới')
+  ) {
+    const contractBase = base === '/warehouse-manager' ? '/employee' : base;
+    return contractId ? `${contractBase}/contracts/${contractId}` : `${contractBase}/contracts`;
   }
   
   return null;
