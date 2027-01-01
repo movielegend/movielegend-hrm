@@ -1,5 +1,6 @@
 import { ApprovalProgressLine } from './components/ApprovalProgressLine';
 import { WorkAdvanceForm01View } from './components/WorkAdvanceForm01View';
+import { TripLocationPreviewCard } from './components/TripLocationPreviewCard';
 import { computeOtDurationText } from './otDuration';
 import React, { useState, useCallback, useMemo } from 'react';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -916,6 +917,14 @@ export function EmployeeRequestDetailScreen() {
                     +1 công/ngày khi được duyệt
                   </Text>
                 </View>
+
+                {meta.latitude && meta.longitude ? (
+                  <TripLocationPreviewCard
+                    latitude={Number(meta.latitude)}
+                    longitude={Number(meta.longitude)}
+                    locationLabel={meta.location}
+                  />
+                ) : null}
               </View>
             )}
 

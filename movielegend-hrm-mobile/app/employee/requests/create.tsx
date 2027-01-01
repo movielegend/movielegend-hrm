@@ -8,6 +8,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
+import * as Location from 'expo-location';
 import { requestCameraPermissionWithFallback } from '../../../src/utils/mediaPermissions';
 import { Screen } from '../../../src/components/Screen';
 import { colors } from '../../../src/theme/colors';
@@ -17,6 +18,10 @@ import { createEmployeeRequest, getMyEmployeeRequests } from '../../../src/api/e
 import type { EmployeeRequestType, EmployeeRequest } from '../../../src/types/request.types';
 import { useAuth } from '../../../src/providers/AuthProvider';
 import { getShifts } from '../../../src/api/shifts.api';
+import {
+  TripLocationPickerModal,
+  type TripCoordinates,
+} from '../../../src/features/employee-requests/components/TripLocationPickerModal';
 import { useMySchedule } from '../../../src/hooks/useShifts';
 import { toIsoDate } from '../../../src/utils/date-time';
 import type { Shift, ShiftAssignment } from '../../../src/types/shift.types';
@@ -291,6 +296,9 @@ export default function CreateRequestScreen() {
 
   // Specific fields for Business Trip
   const [tripLocation, setTripLocation] = useState('');
+  const [tripCoords, setTripCoords] = useState<TripCoordinates | null>(null);
+  const [showTripMapModal, setShowTripMapModal] = useState(false);
+  const [isLocatingTrip, setIsLocatingTrip] = useState(false);
   const [tripImages, setTripImages] = useState<string[]>([]);
   const [isUploadingTripImages, setIsUploadingTripImages] = useState(false);
 
@@ -424,6 +432,47 @@ export default function CreateRequestScreen() {
   const [apiEmployees, setApiEmployees] = useState<any[]>([]);
   const [isLoadingEmployees, setIsLoadingEmployees] = useState(false);
   const [employeeSearchQuery, setEmployeeSearchQuery] = useState('');
+
+  const handleUseMyTripLocation = async () => {
+    setIsLocatingTrip(true);
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        showAlert('Chưa cấp quyền vị trí', 'Vui lòng cấp quyền truy cập vị trí hoặc chọn trực tiếp trên bản đồ.');
+        return;
+      }
+      const pos = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+      const { latitude, longitude } = pos.coords;
+      let addr = `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
+      try {
+        const places = await Location.reverseGeocodeAsync({ latitude, longitude });
+        const first = places?.[0];
+        if (first) {
+          const parts = [
+            first.streetNumber && first.street
+              ? `${first.streetNumber} ${first.street}`
+              : first.street || first.name,
+            first.subregion || first.district,
+            first.city || first.region,
+          ]
+            .map((p) => (p || '').trim())
+            .filter(Boolean);
+          const formatted = Array.from(new Set(parts)).join(', ');
+          if (formatted) addr = formatted;
+        }
+      } catch {
+        // fallback to coordinates string
+      }
+      setTripCoords({ latitude, longitude, address: addr });
+      setTripLocation(addr);
+    } catch {
+      showAlert('Không lấy được vị trí', 'Không thể lấy vị trí GPS hiện tại. Bạn có thể chọn trên bản đồ.');
+    } finally {
+      setIsLocatingTrip(false);
+    }
+  };
 
   const handleOpenDatePicker = (mode: 'from' | 'to' | 'single' | 'target_leave' | 'compensatory' | 'compensatory2') => {
     let initialDate = new Date();
@@ -1861,6 +1910,7 @@ export default function CreateRequestScreen() {
         } : {}),
         ...(isBusinessTrip ? {
           location: tripLocation.trim(),
+          ...(tripCoords ? { latitude: tripCoords.latitude, longitude: tripCoords.longitude } : {}),
           images: tripImages,
           ...(tripImages.length > 0 ? { image: tripImages[0] } : {})
         } : {}),
@@ -2645,6 +2695,70 @@ export default function CreateRequestScreen() {
                   />
                   <MaterialCommunityIcons name="map-marker-outline" size={20} color="#0284C7" />
                 </View>
+
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+                  <Pressable
+                    onPress={() => void handleUseMyTripLocation()}
+                    disabled={isLocatingTrip}
+                    style={{
+                      flex: 1,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                      backgroundColor: '#ECFDF5',
+                      borderWidth: 1,
+                      borderColor: '#A7F3D0',
+                      paddingVertical: 9,
+                      borderRadius: 10,
+                    }}
+                  >
+                    {isLocatingTrip ? (
+                      <ActivityIndicator size="small" color="#059669" />
+                    ) : (
+                      <MaterialCommunityIcons name="crosshairs-gps" size={17} color="#059669" />
+                    )}
+                    <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#059669' }}>
+                      {isLocatingTrip ? 'Đang lấy vị trí...' : 'Vị trí của tôi'}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => setShowTripMapModal(true)}
+                    style={{
+                      flex: 1,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                      backgroundColor: tripCoords ? '#DBEAFE' : '#F0F9FF',
+                      borderWidth: 1,
+                      borderColor: tripCoords ? '#93C5FD' : '#BAE6FD',
+                      paddingVertical: 9,
+                      borderRadius: 10,
+                    }}
+                  >
+                    <MaterialCommunityIcons
+                      name={tripCoords ? 'map-marker-check' : 'map-search-outline'}
+                      size={17}
+                      color="#0284C7"
+                    />
+                    <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#0284C7' }}>
+                      {tripCoords ? 'Đã ghim bản đồ' : 'Chọn trên bản đồ'}
+                    </Text>
+                  </Pressable>
+                </View>
+
+                {tripCoords ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 }}>
+                    <Text style={{ fontSize: 11.5, color: '#0369A1', fontWeight: '500' }}>
+                      Tọa độ đã chọn: {tripCoords.latitude.toFixed(5)}, {tripCoords.longitude.toFixed(5)}
+                    </Text>
+                    <Pressable onPress={() => setTripCoords(null)} hitSlop={8}>
+                      <Text style={{ fontSize: 11.5, color: '#DC2626', fontWeight: '600' }}>Bỏ ghim</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
               </View>
 
               {/* Lịch trình công tác: Từ ngày -> Đến ngày */}
@@ -4444,6 +4558,22 @@ export default function CreateRequestScreen() {
           </View>
         </View>
       </Modal>
+
+      <TripLocationPickerModal
+        visible={showTripMapModal}
+        initialCoords={tripCoords}
+        initialAddress={tripLocation}
+        onClose={() => setShowTripMapModal(false)}
+        onConfirm={(coords) => {
+          setTripCoords(coords);
+          if (coords.address && !tripLocation.trim()) {
+            setTripLocation(coords.address);
+          } else if (coords.address && coords.address !== tripLocation) {
+            setTripLocation(coords.address);
+          }
+          setShowTripMapModal(false);
+        }}
+      />
 
       {/* Native iOS Time Picker Modal (Isolated to prevent re-renders) */}
       {Platform.OS === 'ios' && (

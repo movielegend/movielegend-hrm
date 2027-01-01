@@ -1,5 +1,6 @@
 import { ApprovalProgressLine } from './components/ApprovalProgressLine';
 import { WorkAdvanceForm01View } from './components/WorkAdvanceForm01View';
+import { TripLocationPreviewCard } from './components/TripLocationPreviewCard';
 import { computeOtDurationText } from './otDuration';
 import React, { useState, useRef, useCallback, useMemo } from 'react';
 import { useAppAlert } from '../../contexts/AlertContext';
@@ -1473,6 +1474,14 @@ export function LeaderApprovalScreen() {
                     : ''}
                 </Text>
               </View>
+            ) : null}
+
+            {meta.latitude && meta.longitude ? (
+              <TripLocationPreviewCard
+                latitude={Number(meta.latitude)}
+                longitude={Number(meta.longitude)}
+                locationLabel={meta.location}
+              />
             ) : null}
 
             <View style={[styles.approvalWorkflowBanner, { backgroundColor: '#F0F9FF', borderColor: '#BAE6FD', marginTop: 12, marginBottom: 0 }]}>
